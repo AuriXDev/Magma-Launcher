@@ -1,6 +1,6 @@
 {
   "name": "mgl2",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "Magma Launcher",
   "main": "scripts/main.js",
   "scripts": {
@@ -28,11 +28,24 @@
       "!**/*.map"
     ],
     "extraResources": [
-      { "from": "assets/icons/icon.ico", "to": "icon.ico" },
-      { "from": "docs/PLUGINS.md", "to": "PLUGINS.md" }
+      {
+        "from": "assets/icons/icon.ico",
+        "to": "icon.ico"
+      },
+      {
+        "from": "docs/PLUGINS.md",
+        "to": "PLUGINS.md"
+      }
     ],
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "assets/icons/icon.ico",
       "artifactName": "MagmaLauncher-Setup-${version}.exe"
     },
@@ -50,5 +63,8 @@
   "devDependencies": {
     "electron": "28.3.3",
     "electron-builder": "^26.15.3"
+  },
+  "dependencies": {
+    "@silentbot1/nat-api": "0.4.9"
   }
 }

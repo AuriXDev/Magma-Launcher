@@ -75,6 +75,10 @@ body{
 }
 .rail-mark svg{ width: 30px; height: 30px; display:block; filter: drop-shadow(0 2px 8px rgba(var(--accent-rgb),0.3)); }
 .rail-mark-newyear{ display:none; width:42px; height:38px; object-fit:contain; max-width:none; }
+.rail-mark-vice{ display:none; width:62px; height:62px; object-fit:contain; max-width:none; flex-shrink:0; }
+:root[data-palette="vice"] .rail-mark > svg,
+:root[data-palette="vice"] .rail-mark > .rail-mark-newyear{ display:none; }
+:root[data-palette="vice"] .rail-mark > .rail-mark-vice{ display:block; }
 body.season-newyear .rail-mark svg{ display:none; }
 body.season-newyear .rail-mark-newyear{ display:block; }
 .rail-mark .rm-r0{ fill: color-mix(in srgb, var(--accent), #ffffff 40%); }
@@ -201,7 +205,9 @@ body.no-neon .rail-mark svg{ filter:none; }
 .instance-icon{ width:28px; height:28px; border-radius:6px; flex-shrink:0; object-fit:cover; }
 .instance-meta{ min-width:0; flex:1; }
 .instance-name{ font-size:12.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.instance-ver{ font-size:10.5px; color: var(--text-faint); }
+.instance-ver{ display:flex; align-items:baseline; gap:6px; font-size:10.5px; color: var(--text-faint); }
+.instance-version-text{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.instance-pack-label{ flex-shrink:0; font-weight:500; white-space:nowrap; }
 .dot-live{ width:6px; height:6px; border-radius:50%; background: var(--ember); flex-shrink:0; box-shadow: 0 0 6px var(--ember); }
 
 /* ---------- Main content ---------- */
@@ -1105,6 +1111,117 @@ body.font-mc .lo-textarea, body.font-mc .server-console, body.font-mc .game-log-
 :root[data-theme="light"] .modal-wrap{ background: rgba(30,30,40,.28); }
 :root[data-theme="light"] .hero-anim-core{ opacity: .55; }
 
+/* Vice Neon — blue, pink and sunset accents inspired by the GTA VI logo. */
+:root[data-palette="vice"] :is(.btn.primary:not(.danger-fill), .launch-play, .hero-play:not(.stop), .btn-play-sm:not(.stop), .account-btn.primary){
+  background: var(--vice-action);
+  color: var(--on-accent);
+  border-color: transparent;
+  box-shadow: 0 4px 20px rgba(var(--accent-rgb), .16);
+}
+:root[data-palette="vice"] :is(.btn.primary:not(.danger-fill), .launch-play, .hero-play:not(.stop), .btn-play-sm:not(.stop), .account-btn.primary):hover{
+  background: var(--vice-action-hover);
+  box-shadow: 0 5px 26px rgba(var(--accent-rgb), .25);
+}
+:root[data-palette="vice"] :is(.lp-fill, .dl-item-fill){
+  background: linear-gradient(90deg, #6779EC, #FF66BB, #FFBA7D);
+}
+:root[data-palette="vice"] .hero{
+  border-color: rgba(var(--accent-rgb), .24);
+  background: linear-gradient(125deg, rgba(103,121,236,.15), var(--hero-bg) 48%, rgba(255,155,112,.11));
+}
+:root[data-palette="vice"] .hero-anim-core{
+  background:
+    radial-gradient(44% 48% at 25% 35%, rgba(103,121,236,.65), transparent 70%),
+    radial-gradient(40% 42% at 70% 55%, rgba(255,102,187,.5), transparent 70%),
+    radial-gradient(35% 45% at 55% 75%, rgba(255,155,112,.35), transparent 70%);
+}
+:root[data-palette="vice"] .rail{
+  background-image: linear-gradient(180deg, rgba(103,121,236,.08), transparent 45%, rgba(255,102,187,.06));
+}
+:root[data-palette="vice"] body .sidebar{
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 0;
+  --text: #21102F;
+  --text-dim: #2C163B;
+  --text-faint: #352044;
+  --accent: #30113E;
+  --accent-rgb: 48,17,62;
+  --panel-raised: rgba(255,255,255,.32);
+  --border: rgba(44,18,65,.2);
+  --border-hover: rgba(44,18,65,.5);
+  background: linear-gradient(180deg, #6779EC 0%, #B25BE0 28%, #FF66BB 58%, #FF9B70 83%, #FFDA8A 100%);
+  border-right-color: rgba(255,155,210,.35);
+}
+:root[data-palette="vice"] .sidebar :is(.search, .profile-card){
+  background: rgba(255,247,255,.76);
+}
+:root[data-palette="vice"] .sidebar .nav-link.active{
+  color: #FFF4FC;
+  background: #351642;
+  box-shadow: 0 3px 14px rgba(44,12,65,.16);
+}
+:root[data-palette="vice"] .sidebar :is(.nav-label, .sidebar-empty){
+  font-weight: 600;
+}
+:root[data-palette="vice"] .sidebar .sidebar-empty-btn{
+  background: rgba(255,255,255,.28);
+}
+.vice-palms{ display: none; }
+.sidebar-scroll{ display: contents; }
+:root[data-palette="vice"] .sidebar-scroll{
+  display: block;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 20px 14px;
+}
+:root[data-palette="vice"] .vice-palms{
+  display: block;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+:root[data-palette="vice"] .vice-palms::before,
+:root[data-palette="vice"] .vice-palms::after{
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  width: 220px;
+  height: 520px;
+  background: url('../assets/images/vice-palm.svg') center bottom / contain no-repeat;
+  opacity: .18;
+  transform-origin: 50% 100%;
+  animation: vice-palm-sway 12s ease-in-out infinite alternate;
+}
+:root[data-palette="vice"] .vice-palms::before{
+  left: -28px;
+  top: 210px;
+  rotate: -13deg;
+}
+:root[data-palette="vice"] .vice-palms::after{
+  right: -48px;
+  top: 120px;
+  height: 600px;
+  rotate: 17deg;
+  scale: -1 1;
+  animation-duration: 15s;
+  animation-delay: -7s;
+}
+@keyframes vice-palm-sway{
+  from{ transform: rotate(-2deg); }
+  to{ transform: rotate(2deg); }
+}
+@media (prefers-reduced-motion: reduce){
+  :root[data-palette="vice"] .vice-palms::before,
+  :root[data-palette="vice"] .vice-palms::after{ animation: none; }
+}
+:root[data-palette="vice"] .sidebar .profile-name{ color: var(--text); }
+
 /* ---------- Выпадающие списки ---------- */
 .cs{ position:relative; display:block; width:100%; min-width:0; }
 .cs > select{ position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
@@ -1164,15 +1281,13 @@ body.no-anim .cs-pop{ animation: none; }
 }
 @keyframes rainbowFlow{ from{ background-position: 0 0; } to{ background-position: 200% 0; } }
 body.no-anim .rainbow-text{ animation: none; }
-.mycontent-row.mgl-skin{ border-color: rgba(var(--accent-rgb),.35); }
-
-.mc-sys{ font-style:normal; font-size: 10px; font-weight:600; color: var(--text-faint); border:1px solid var(--border); border-radius:999px; padding: 1px 7px; flex-shrink:0; }
-.mc-state{ font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-faint); }
-.mc-state.on{ color: var(--accent); border-color: rgba(var(--accent-rgb),.4); background: rgba(var(--accent-rgb),.08); }
-.mc-lock{ width: 34px; height: 34px; display:flex; align-items:center; justify-content:center; color: var(--text-faint); cursor: help; }
-.mc-lock svg{ width: 14px; height: 14px; }
-.mc-sep{ display:flex; align-items:center; gap: 12px; margin: 20px 2px 12px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-faint); }
-.mc-sep i{ flex:1; height:1px; background: var(--border); }
+.mycontent-row.mgl-skin{ flex-direction:column; align-items:stretch; gap:12px; padding:14px 16px; border-color: rgba(var(--accent-rgb),.35); }
+.mgl-skin-name{ font-size:15px; }
+.mgl-skin-support{ display:grid; gap:7px; margin:0; font-size:12px; }
+.mgl-skin-support > div{ display:grid; grid-template-columns: minmax(70px, max-content) minmax(0, 1fr); align-items:baseline; column-gap:8px; }
+.mgl-skin-support dt{ color:var(--text); }
+.mgl-skin-support dd{ margin:0; color:var(--text-dim); overflow-wrap:anywhere; }
+.mgl-skin-support dd::before{ content:'–'; margin-right:8px; color:var(--text-faint); }
 .mglsc-versions{ margin-top: 4px; color: var(--accent); }
 
 /* красная плашка уведомления */
@@ -1440,6 +1555,7 @@ body.no-bg .hero-anim{ display:none; }
 
 /* ---------- Модалка ---------- */
 .modal-wrap{
+  -webkit-app-region: no-drag;
   position: fixed; inset: 0; z-index: 3000;
   background: rgba(5,8,5,0.65); backdrop-filter: blur(4px);
   display:flex; align-items:center; justify-content:center;
@@ -1629,6 +1745,8 @@ body.no-bg .hero-anim{ display:none; }
   -webkit-app-region: drag;
   transition: opacity .45s ease, visibility .45s ease;
 }
+body.update-prompt-open .splash{ -webkit-app-region: no-drag; }
+.upd-ask, .upd-ask *{ -webkit-app-region: no-drag; }
 .season-splash-art {
   position: absolute;
   inset: 0;

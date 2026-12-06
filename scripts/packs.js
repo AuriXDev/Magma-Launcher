@@ -27,6 +27,7 @@
   async function loadPacks() {
     const ipc = getIpc();
     D.packs = ipc ? ((await ipc.invoke('inst:list').catch(() => [])) || []) : (D.packs && D.packs.length ? D.packs : DEMO.slice());
+    U.renderInstances();
     return D.packs;
   }
   const packById = (id) => (D.packs || []).find(p => p.id === id) || null;
@@ -719,7 +720,10 @@
     const p = packById(id), ipc = getIpc();
     if (!p) return;
     if (!await confirmDialog({ title: 'Удалить сборку', message: `Удалить сборку «${p.name}»?\n\nПапка instances/${p.id} со всеми модами, конфигами и мирами будет удалена с диска. Версия игры в Библиотеке останется.`, okText: 'Удалить', danger: true })) return;
-    if (!ipc) { D.packs = D.packs.filter(x => x.id !== id); }
+    if (!ipc) {
+      D.packs = D.packs.filter(x => x.id !== id);
+      U.renderInstances();
+    }
     else {
       const r = await ipc.invoke('inst:delete', id);
       if (!r || !r.ok) { toast('Ошибка: ' + ((r && r.error) || '')); return; }
@@ -845,6 +849,6 @@
     if (d && (d.status === 'Готово' || /^Ошибка/.test(d.status || ''))) loadPacks().then(() => { if (U.currentView === 'packs' || (U.currentView === 'pack' && S.packId === d.id)) rerender(); });
   });
 
-  window.MglPacks = { load: loadPacks, open: openPack, create: createModal, importMrpack, installModpack: modpackModal, state: S };
+  window.MglPacks = { load: loadPacks, open: openPack, play: playPack, create: createModal, importMrpack, installModpack: modpackModal, state: S };
   loadPacks();
 })();

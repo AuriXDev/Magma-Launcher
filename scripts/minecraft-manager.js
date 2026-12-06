@@ -879,6 +879,13 @@ class MinecraftManager {
     return new Promise((resolve, reject) => {
       const args = ['-jar', installerJar, '--installClient', this.minecraftDir];
       checkCancel();
+      // Forge требует профиль лаунчера даже в папке с уже установленной vanilla.
+      const profile = path.join(this.minecraftDir, 'launcher_profiles.json');
+      try {
+        fs.writeFileSync(profile, JSON.stringify({ profiles: {} }), { flag: 'wx' });
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+      }
       const child = spawn(javaPath, args, { cwd: path.dirname(installerJar), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       const token = cancelCtx.getStore();
       if (token) token.children.add(child);
@@ -892,7 +899,7 @@ class MinecraftManager {
       });
       child.stderr.on('data', c => { out += c; });
       child.on('error', reject);
-      child.on('exit', (code) => {
+      child.on('close', (code) => {
         if (token) token.children.delete(child);
         if (token && token.cancelled) reject(cancelledError());
         else if (code === 0) { onProgress(96, 'Installer завершён'); resolve(); }

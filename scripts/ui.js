@@ -52,7 +52,7 @@
 
   const NEWS_URL = 'https://gist.githubusercontent.com/AuriXDev/664e23438029adb3993d89fa2213dbfe/raw/data.json';
   const NEWS_REFRESH_MS = 20 * 60 * 1000;
-  const LAUNCHER_VERSION = '2.0.4';
+  const LAUNCHER_VERSION = '2.0.5';
   let _newsItems = [];
   let _newsLoaded = false;
   let _remoteMeta = { latestVersion: null, updateRepo: null };
@@ -114,6 +114,9 @@
     return new Promise(resolve => {
       const wrap = document.createElement('div');
       wrap.className = 'modal-wrap upd-ask';
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-modal', 'true');
+      document.body.classList.add('update-prompt-open');
       wrap.style.zIndex = '100000';
       wrap.innerHTML = `
         <div class="modal">
@@ -126,7 +129,17 @@
           </div>
         </div>`;
       document.body.appendChild(wrap);
-      wrap.querySelectorAll('[data-ans]').forEach(b => b.addEventListener('click', () => { wrap.remove(); resolve(b.dataset.ans); }));
+      const finish = answer => {
+        document.removeEventListener('keydown', onKey, true);
+        document.body.classList.remove('update-prompt-open');
+        wrap.remove();
+        resolve(answer);
+      };
+      const onKey = event => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish('later'); }
+      };
+      document.addEventListener('keydown', onKey, true);
+      wrap.querySelectorAll('[data-ans]').forEach(b => b.addEventListener('click', () => finish(b.dataset.ans)));
       const ok = wrap.querySelector('[data-ans="update"]'); if (ok) ok.focus();
     });
   }
@@ -306,10 +319,127 @@
     _reqId: 0,
     _debounce: null
   };
+  let worldCatalog = [];
+  let worldSource = 'library';
+  let worldVersions;
+  function worldCard(world) {
+    const english = window.MglI18n?.lang === 'en';
+    const versions = browseState.gameVersion ? [browseState.gameVersion] : world.versions || world.releases.map(r => r.mc).filter(Boolean);
+    const downloadable = world.releases.some(r => !browseState.gameVersion || r.mc === browseState.gameVersion);
+    return `<div class="mod-card">
+      <div class="mod-card-top"><img class="mod-icon" src="${escapeHtml(world.image || artFor(world.id))}" alt="">
+      <div class="mod-info"><div class="mod-name">${escapeHtml(world.title)}</div><div class="mod-author">${escapeHtml(world.author)}</div></div></div>
+      <div class="mod-desc">${escapeHtml(english ? world.descriptionEn : world.description)}</div>
+      <div class="tag-row">${versions.length ? versions.slice(0, 4).map(v => `<span class="tag">${escapeHtml(v)}</span>`).join('') : '<span class="tag">Версии не указаны</span>'}</div>
+      <div class="mod-card-actions"><button class="btn-secondary sm" data-world-page="${world.id}">Источник</button>
+      ${downloadable ? `<button class="btn primary sm" data-world-install="${world.id}">Установить</button>` : `<button class="btn primary sm" data-world-page="${world.id}">На сайте</button>`}</div></div>`;
+  }
+  async function searchWorlds(append = false) {
+    const request = ++browseState._reqId;
+    const t = window.MglI18n?.t || (s => s);
+    const ipc = getIpc();
+    const source = worldSource;
+    if (!append) {
+      browseState.hits = [];
+      browseState.total = 0;
+      browseState.offset = 0;
+      content.querySelector('.browse-grid').replaceChildren();
+    }
+    browseState.loading = true;
+    content.querySelector('#browse-status').textContent = t('Поиск миров…');
+    const moreButton = content.querySelector('#browse-more-btn');
+    moreButton.disabled = true;
+    try {
+      const query = browseState.query.toLowerCase().trim().replace(/скайблок/g, 'skyblock').replace(/один блок|ванблок/g, 'oneblock');
+      const versionsRequest = worldVersions ? Promise.resolve(worldVersions)
+        : ipc.invoke('mc:getAllVersions').then(items => {
+          worldVersions = items.filter(v => v.type === 'release').map(v => v.id);
+          return worldVersions;
+        });
+      const resultsRequest = source === 'library'
+        ? ipc.invoke('worlds:search', { query, gameVersion: browseState.gameVersion, offset: browseState.offset, limit: BROWSE_PAGE_SIZE })
+        : ipc.invoke('worlds:catalog').then(catalog => {
+          const hits = catalog.filter(w => (!query || [w.title, w.author, w.description, w.descriptionEn].join(' ').toLowerCase().includes(query))
+            && (!browseState.gameVersion || w.releases.some(r => r.mc === browseState.gameVersion)));
+          return { ok: true, hits, total: hits.length };
+        });
+      const [result, available] = await Promise.all([resultsRequest, versionsRequest]);
+      if (request !== browseState._reqId || currentView !== 'browse') return;
+      if (!result.ok) throw new Error(result.error);
+      const versionSelect = content.querySelector('#browse-ver');
+      const versions = [...new Set([...available, browseState.gameVersion, ...result.hits.flatMap(w => w.versions || w.releases.map(r => r.mc))].filter(Boolean))]
+        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+      versionSelect.replaceChildren(new Option(t('Любая версия'), ''), ...versions.map(v => new Option(v, v)));
+      versionSelect.value = browseState.gameVersion;
+      browseState.hits = browseState.hits.concat(result.hits);
+      browseState.total = result.total;
+      browseState.offset = browseState.hits.length;
+      worldCatalog = browseState.hits;
+      content.querySelector('.browse-grid').innerHTML = worldCatalog.map(worldCard).join('');
+      content.querySelector('#browse-status').textContent = result.total ? t('Найдено миров:') + ' ' + result.total : t('Ничего не найдено. Попробуйте изменить фильтры.');
+      content.querySelector('#browse-more-wrap').classList.toggle('hidden', browseState.offset >= result.total);
+      moreButton.disabled = false;
+      moreButton.textContent = t('Загрузить ещё');
+      content.querySelectorAll('[data-world-page]').forEach(button => button.addEventListener('click', () =>
+        getIpc().send('open-url', worldCatalog.find(w => w.id === button.dataset.worldPage).source)));
+      content.querySelectorAll('[data-world-install]').forEach(button => button.addEventListener('click', () => installWorld(button.dataset.worldInstall)));
+    } catch (error) {
+      if (request === browseState._reqId && currentView === 'browse') {
+        content.querySelector('#browse-status').textContent = t('Ошибка:') + ' ' + error.message;
+        moreButton.disabled = false;
+      }
+    } finally { if (request === browseState._reqId) browseState.loading = false; }
+  }
+  async function installWorld(id) {
+    const ipc = getIpc();
+    const t = window.MglI18n?.t || (s => s);
+    let targets, world;
+    try {
+      const [places, detail] = await Promise.all([ipc.invoke('worlds:targets'), ipc.invoke('worlds:detail', id)]);
+      if (!detail.ok) throw new Error(detail.error);
+      targets = places;
+      world = detail.world;
+      if (!world?.releases.length) throw new Error(t('Скачайте эту карту на странице проекта'));
+    }
+    catch (error) { toast(t('Ошибка:') + ' ' + error.message); return; }
+    showModal({
+      title: t('Установить мир') + ' ' + world.title,
+      bodyHtml: `<div class="field"><label class="field-label">Версия Minecraft</label>
+        <select id="world-version">${world.releases.map(r => `<option value="${escapeHtml(r.mc)}" ${r.mc === browseState.gameVersion ? 'selected' : ''}>${escapeHtml(r.mc || t('Оригинальная карта'))}</option>`).join('')}</select></div>
+        <div class="field"><label class="field-label">Куда установить</label><select id="world-target"><option value="">${t('Общая папка Minecraft')}</option>
+        ${targets.map(p => `<option value="${escapeHtml(p.id)}" data-mc="${escapeHtml(p.mc || '')}">${escapeHtml(p.name)} (${escapeHtml(p.mc || '?')})</option>`).join('')}</select></div>
+        <div class="field-hint">Каждая установка создаёт новый мир. Откройте его в одиночной игре выбранной сборки.</div>`,
+      okText: t('Установить'),
+      onOk: async (modal, api) => {
+        const gameVersion = modal.querySelector('#world-version').value;
+        const target = modal.querySelector('#world-target');
+        const targetVersion = target.selectedOptions[0].dataset.mc;
+        if (gameVersion && targetVersion && gameVersion !== targetVersion) { toast(t('Версия карты должна совпадать с версией сборки')); return false; }
+        api.disable();
+        const taskId = 'world:' + id;
+        Downloads.start(taskId, 'mr', world.title);
+        const progress = (_e, d) => { if (d.id === id) Downloads.update(taskId, { progress: d.progress }); };
+        ipc.on('worlds:progress', progress);
+        try {
+          const result = await ipc.invoke('worlds:install', { id, gameVersion, instance: target.value || undefined });
+          if (!result.ok) throw new Error(result.error);
+          Downloads.finish(taskId, { ok: true });
+          toast(t('Мир установлен:') + ' ' + result.title);
+          return true;
+        } catch (error) {
+          Downloads.finish(taskId, { ok: false, error: error.message });
+          toast(t('Ошибка:') + ' ' + error.message);
+          api.enable();
+          return false;
+        } finally { ipc.removeListener('worlds:progress', progress); }
+      }
+    });
+  }
   let _myContentType = 'mod';
   let _myContentSort = 'name';
   let _myContentInactive = false;
   let _myContentItems = [];
+  let _myContentMglMods = null;
 
   function renderBrowseList() {
     const grid = content.querySelector('.browse-grid[data-grid="browse"]');
@@ -337,6 +467,7 @@
     }
   }
   function runBrowseSearch(append = false) {
+    if (browseState.projectType === 'world' && getIpc()) { searchWorlds(append); return; }
     const grid = content.querySelector('.browse-grid[data-grid="browse"]');
     if (!grid) return;
     const ipc = getIpc();
@@ -471,6 +602,11 @@
     if (loader) loader.addEventListener('change', () => { browseState.loader = loader.value; runBrowseSearch(); });
     const reload = content.querySelector('#browse-reload');
     if (reload) reload.addEventListener('click', () => runBrowseSearch(false));
+    const worldSourceSelect = content.querySelector('#world-source');
+    if (worldSourceSelect) worldSourceSelect.addEventListener('change', () => {
+      worldSource = worldSourceSelect.value;
+      runBrowseSearch();
+    });
     const impBtn = content.querySelector('#browse-import-mrpack');
     if (impBtn) impBtn.addEventListener('click', () => { if (window.MglPacks) MglPacks.importMrpack(); });
     const moreBtn = content.querySelector('#browse-more-btn');
@@ -537,6 +673,7 @@
       </div>`;
   }
   const SRV_STATE_LABEL = { stopped: 'Оффлайн', starting: 'Запуск…', running: 'Онлайн', stopping: 'Остановка…' };
+  const SERVER_CORE_NAMES = { vanilla: 'Vanilla', paper: 'Paper', purpur: 'Purpur', fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge' };
   function managedServerItem(s) {
     const st = serverState(s.id);
     const rt = srvRuntime(s.id);
@@ -548,7 +685,7 @@
           <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
           <img class="lib-icon" src="${artFor('mgl' + s.id)}" alt="">
           <div class="lib-main"><div class="lib-name">${escapeHtml(s.name)} <span class="managed-badge">управляемый</span></div>
-            <div class="lib-meta"><span>${escapeHtml(s.mcVersion)}</span><span class="sep">·</span><span>${s.memory || 1024} МБ</span>
+            <div class="lib-meta"><span>${SERVER_CORE_NAMES[s.core] || 'Vanilla'} ${escapeHtml(s.mcVersion)}</span><span class="sep">·</span><span>${s.memory || 1024} МБ</span>
               <span class="sep">·</span><span class="js-port" title="Адрес для подключения из локальной сети">${escapeHtml(managedAddress(s.id))}</span>
               <span class="js-uptime">${rt.state === 'running' && rt.startedAt ? '· ' + formatPlaytime(Math.round((Date.now() - rt.startedAt) / 1000)) : ''}</span>
               <span class="js-players"></span></div></div>
@@ -561,6 +698,7 @@
           <div class="server-toolbar">
             <button class="btn sm primary" data-act="join" ${rt.state === 'running' ? '' : 'disabled'}>${I.play} Играть</button>
             <button class="btn sm icon" data-act="copy" title="Копировать IP сервера">${I.copy}</button>
+            <button class="btn sm hidden" data-act="copy-internet">Скопировать внешний адрес</button>
             <button class="btn sm icon" data-act="restart" title="Перезапустить">${I.restart}</button>
             <button class="btn sm icon" data-act="storage" title="Открыть папку сервера">${I.folder}</button>
             <button class="btn sm icon" data-act="players" title="Игроки онлайн: кик, бан, OP">${I.globe || I.box}</button>
@@ -570,6 +708,7 @@
             <button class="btn sm danger" data-act="kill" title="Завершить процесс без сохранения">Убить</button>
             <button class="btn sm danger" data-act="delete-managed">Удалить</button>
           </div>
+          <div class="field-hint js-internet hidden" role="status" aria-live="polite"></div>
           <div class="server-console" data-console></div>
           <div class="server-cmd">
             <span class="cmd-prompt">&gt;</span>
@@ -747,7 +886,8 @@
         ['mod', 'Моды'],
         ['resourcepack', 'Текстуры'],
         ['shader', 'Шейдеры'],
-        ['modpack', 'Модпаки']
+        ['modpack', 'Модпаки'],
+        ['world', 'Миры']
       ];
       const typeTabs = projectTypes.map(([k, l]) =>
         `<button class="tab ${k === st.projectType ? 'active' : ''}" data-browse-type="${k}">${l}</button>`
@@ -762,6 +902,7 @@
         mod: 'Моды с Modrinth. Устанавливаются в .minecraft/mods/',
         resourcepack: 'Ресурспаки с Modrinth. Устанавливаются в .minecraft/resourcepacks/',
         shader: 'Шейдеры с Modrinth. Устанавливаются в .minecraft/shaderpacks/',
+        world: 'Библиотека CurseForge через Worlds API (Miraculixx).',
         modpack: 'Модпаки с Modrinth. Устанавливаются отдельной сборкой, свой .mrpack можно импортировать кнопкой справа'
       }[st.projectType];
       return `
@@ -770,8 +911,11 @@
           <div class="page-sub">${typeSub}</div></div>
         <div class="tab-row" data-tabscope="browse-type">${typeTabs}</div>
         <div class="browse-filters">
-          <input id="browse-search" class="input" type="text" placeholder="Поиск по Modrinth…" value="${escapeHtml(st.query || '')}">
+          <input id="browse-search" class="input" type="text" placeholder="${st.projectType === 'world' ? 'Поиск карт: Skyblock, OneBlock…' : 'Поиск по Modrinth…'}" value="${escapeHtml(st.query || '')}">
           <select id="browse-ver" class="select">${verOpts}</select>
+          ${st.projectType === 'world' ? `<select id="world-source" class="select">
+            <option value="library" ${worldSource === 'library' ? 'selected' : ''}>CurseForge · Worlds API</option>
+            <option value="authors" ${worldSource === 'authors' ? 'selected' : ''}>Карты от авторов</option></select>` : ''}
           ${st.projectType === 'mod' || st.projectType === 'modpack' ? `<select id="browse-loader" class="select">${loaderOpts}</select>` : ''}
           ${st.projectType === 'modpack' ? '<button id="browse-import-mrpack" class="btn-secondary">Импорт .mrpack</button>' : ''}
           <button id="browse-reload" class="btn-secondary" title="Обновить">↻</button>
@@ -1271,7 +1415,7 @@
         D.instances = await ipc.invoke('mc:getInstalled');
         normalize();
         folder = mc;
-        renderInstances();
+        await refreshSidebarLibrary();
         toast('Установлено: ' + mc);
       }
       doLaunch(folder, userInput ? userInput.value : undefined);
@@ -1335,7 +1479,7 @@
           Downloads.finish(taskId, { ok: true });
           D.instances = await ipc.invoke('mc:getInstalled');
           normalize();
-          renderInstances();
+          await refreshSidebarLibrary();
           toast(`${name} установлен для ${mc}`);
         }).catch(err => {
           ipc.removeListener('ml:installProgress', onProg);
@@ -1919,6 +2063,7 @@
     if (d.startedAt) rt.startedAt = d.startedAt;
     rt.pid = d.pid;
     if (d.port) rt.port = d.port;
+    rt.internet = d.internet;
     updateManagedItem(d.id);
     const srv = (D.managedServers || []).find(s => s.id === d.id);
     const name = srv ? srv.name : d.id;
@@ -1943,6 +2088,14 @@
     if (join) join.disabled = rt.state !== 'running';
     const port = item.querySelector('.js-port');
     if (port) port.textContent = managedAddress(id);
+    const internet = rt.state === 'running' ? rt.internet : null;
+    const status = item.querySelector('.js-internet');
+    if (status) {
+      status.textContent = internet?.address ? 'Внешний адрес: ' + internet.address
+        : internet?.error || (internet ? 'Настраивается доступ из интернета…' : '');
+      status.classList.toggle('hidden', !status.textContent);
+    }
+    item.querySelector('[data-act="copy-internet"]')?.classList.toggle('hidden', !internet?.address);
     const up = item.querySelector('.js-uptime');
     if (up) up.textContent = rt.state === 'running' && rt.startedAt ? '· ' + formatPlaytime(Math.round((Date.now() - rt.startedAt) / 1000)) : '';
     if (rt.state !== 'running') { const pl = item.querySelector('.js-players'); if (pl) pl.textContent = ''; }
@@ -1954,7 +2107,7 @@
       ipc.invoke('srv:status'),
       Promise.all((D.managedServers || []).map(s => ipc.invoke('srv:info', s.id).then(i => [s.id, i]).catch(() => [s.id, null])))
     ]);
-    Object.keys(_srvRt).forEach(id => { _srvRt[id].state = 'stopped'; });
+    Object.keys(_srvRt).forEach(id => Object.assign(_srvRt[id], { state: 'stopped', internet: null }));
     infos.forEach(([id, info]) => {
       if (!info) return;
       Object.assign(srvRuntime(id), { port: info.port, lanIp: info.lanIp, serverIp: info.serverIp });
@@ -2182,6 +2335,7 @@
           <div class="field"><label class="field-label">Бэкап каждые N ч (0 - выкл)</label><input type="number" id="mc-backup" min="0" max="168" value="${srv.backupHours || 0}"></div>
         </div>
         <div class="toggle-row"><div><div class="tl">Запускать вместе с лаунчером</div><div class="ts">Сервер стартует автоматически при открытии лаунчера</div></div><div class="switch ${srv.autoStart ? 'on' : ''}" id="mc-auto"></div></div>
+        <label class="toggle-row" for="mc-internet"><span><span class="tl">Доступ из интернета</span><br><span class="ts">Автоматический проброс TCP-порта через UPnP. Включает проверку аккаунтов Minecraft.</span></span><input type="checkbox" id="mc-internet" ${srv.internetAccess ? 'checked' : ''}></label>
         <div class="field"><label class="field-label">Доп. JVM-аргументы</label><input type="text" id="mc-jvm" value="${escapeHtml(srv.jvmArgs || '')}" placeholder="-XX:+UseG1GC" spellcheck="false"></div>
         <div class="prop-section prop-section-row"><span>server.properties</span>
           <input type="text" id="prop-search" class="prop-search" placeholder="Поиск параметра…" spellcheck="false"></div>
@@ -2205,11 +2359,13 @@
           if (v !== shown) changed[key] = v;
         });
         if (bad) { toast('Неверное значение: ' + bad); return false; }
-        const patch = { name: m.querySelector('#mc-name').value, memory: m.querySelector('#mc-mem').value, jvmArgs: m.querySelector('#mc-jvm').value,
-          restartHours: m.querySelector('#mc-restart').value, backupHours: m.querySelector('#mc-backup').value, autoStart: m.querySelector('#mc-auto').classList.contains('on') };
-        const r1 = await ipc.invoke('srv:updateManaged', { id: srv.id, patch });
-        if (!r1 || !r1.ok) { toast('Ошибка: ' + ((r1 && r1.error) || '')); return false; }
-        Object.assign(srv, r1.entry);
+        const internetAccess = m.querySelector('#mc-internet').checked;
+        const internetChanged = internetAccess !== !!srv.internetAccess;
+        if (internetAccess && original['online-mode'] !== 'true') changed['online-mode'] = 'true';
+        else if (internetAccess && changed['online-mode'] === 'false') {
+          toast('Для доступа из интернета включите online-mode');
+          return false;
+        }
         if (Object.keys(changed).length) {
           const r2 = await ipc.invoke('srv:writeProps', { id: srv.id, props: changed });
           if (!r2 || !r2.ok) { toast('Ошибка server.properties: ' + ((r2 && r2.error) || '')); return false; }
@@ -2217,8 +2373,14 @@
           if ('server-port' in changed) rt.port = +changed['server-port'];
           if ('server-ip' in changed) rt.serverIp = changed['server-ip'];
         }
+        const patch = { name: m.querySelector('#mc-name').value, memory: m.querySelector('#mc-mem').value, jvmArgs: m.querySelector('#mc-jvm').value,
+          restartHours: m.querySelector('#mc-restart').value, backupHours: m.querySelector('#mc-backup').value,
+          autoStart: m.querySelector('#mc-auto').classList.contains('on'), internetAccess };
+        const r1 = await ipc.invoke('srv:updateManaged', { id: srv.id, patch });
+        if (!r1 || !r1.ok) { toast('Ошибка: ' + ((r1 && r1.error) || '')); return false; }
+        Object.assign(srv, r1.entry);
         setView('servers');
-        toast(running && Object.keys(changed).length ? 'Сохранено - перезапустите сервер, чтобы применить' : 'Параметры сохранены');
+        toast(running && (internetChanged || Object.keys(changed).length) ? 'Сохранено - перезапустите сервер, чтобы применить' : 'Параметры сохранены');
         return true;
       }
     });
@@ -2252,6 +2414,7 @@
           const srv = (D.managedServers || []).find(s => s.id === id);
           if (act === 'storage') openServerStorage(id);
           else if (act === 'copy') copyText(managedAddress(id), 'IP скопирован');
+          else if (act === 'copy-internet' && srvRuntime(id).internet?.address) copyText(srvRuntime(id).internet.address, 'IP скопирован');
           else if (act === 'restart' || act === 'kill') srvAction(id, act);
           else if (act === 'join') quickJoin('localhost:' + (srvRuntime(id).port || 25565), srv ? srv.name : 'Локальный сервер');
           else if (act === 'config') openManagedConfigModal(srv);
@@ -2356,45 +2519,91 @@
   async function openCreateServerModal() {
     const ipc = getIpc();
     if (!ipc) { toast('Доступно только в приложении'); return; }
-    showModal({
+    const options = (cores) => cores.map(core => `<option value="${core}">${SERVER_CORE_NAMES[core]}</option>`).join('');
+    const t = window.MglI18n?.t || (value => value);
+    const dialog = showModal({
       title: 'Создать сервер',
       bodyHtml: `
-        <div class="field"><label class="field-label">Название</label>
+        <div class="field"><label for="crt-srv-name" class="field-label">Название</label>
           <input type="text" id="crt-srv-name" placeholder="Выживание"></div>
-        <div class="field"><label class="field-label">Версия Minecraft</label>
-          <select id="crt-srv-ver"><option>Загрузка…</option></select></div>
-        <div class="field"><label class="field-label">Выделенная память (МБ)</label>
+        <div class="field"><label for="crt-srv-core" class="field-label">Ядро сервера</label>
+          <select id="crt-srv-core">
+            ${options(['vanilla'])}
+            <optgroup label="${escapeHtml(t('Для плагинов'))}">${options(['paper', 'purpur'])}</optgroup>
+            <optgroup label="${escapeHtml(t('Для модов'))}">${options(['fabric', 'quilt', 'forge', 'neoforge'])}</optgroup>
+          </select></div>
+        <div class="field"><label for="crt-srv-ver" class="field-label">Версия Minecraft</label>
+          <select id="crt-srv-ver" disabled><option value="">Загрузка…</option></select></div>
+        <div class="field"><label for="crt-srv-mem" class="field-label">Выделенная память (МБ)</label>
           <input type="number" id="crt-srv-mem" value="1024" min="512" step="256"></div>
-        <div class="field-hint">Будет скачан официальный vanilla-jar от Mojang, развёрнут в mgl/servers/, EULA принята автоматически.</div>
+        <div class="field-hint">EULA принимается автоматически при создании сервера.</div>
         <div class="create-progress hidden" id="crt-progress"><div class="lp-bar"><div class="lp-fill" id="crt-fill"></div></div><div class="lp-status" id="crt-status"></div></div>`,
       okText: 'Создать',
       onOk: async (modal, api) => {
         const name = modal.querySelector('#crt-srv-name').value.trim();
-        const mcVersion = modal.querySelector('#crt-srv-ver').value;
+        const core = coreSelect.value;
+        const mcVersion = versionSelect.value;
         const memory = parseInt(modal.querySelector('#crt-srv-mem').value, 10) || 1024;
         if (!name) { toast('Введите название'); return false; }
         if (!mcVersion) { toast('Выберите версию'); return false; }
         const prog = modal.querySelector('#crt-progress');
         prog.classList.remove('hidden');
         api.disable();
+        coreSelect.disabled = versionSelect.disabled = true;
+        const requestId = crypto.randomUUID();
         const onProg = (e, d) => {
+          if (d.requestId !== requestId) return;
           const fill = modal.querySelector('#crt-fill'), st = modal.querySelector('#crt-status');
           if (fill) fill.style.width = (d.progress || 0) + '%';
           if (st) st.textContent = d.status || '';
         };
         ipc.on('srv:createProgress', onProg);
-        const r = await ipc.invoke('srv:createManaged', { name, mcVersion, memory });
-        ipc.removeListener('srv:createProgress', onProg);
-        if (!r || !r.ok) { toast('Ошибка: ' + (r && r.error || '')); api.enable(); return false; }
-        D.managedServers = (D.managedServers || []).concat(r.entry);
-        setView('servers');
-        toast('Сервер создан: ' + name);
-        return true;
+        try {
+          const r = await ipc.invoke('srv:createManaged', { name, core, mcVersion, memory, requestId });
+          if (!r.ok) throw new Error(r.error);
+          D.managedServers = (D.managedServers || []).concat(r.entry);
+          if (dialog.isConnected || !document.querySelector('#app-modal')) setView('servers');
+          toast('Сервер создан: ' + name);
+          return true;
+        } catch (err) {
+          toast('Ошибка: ' + err.message);
+          api.enable();
+          coreSelect.disabled = versionSelect.disabled = false;
+          return false;
+        } finally {
+          ipc.removeListener('srv:createProgress', onProg);
+        }
       }
     });
-    const versions = await ipc.invoke('srv:availableVersions');
-    const sel = document.querySelector('#crt-srv-ver');
-    if (sel) sel.innerHTML = versions.map(v => `<option value="${v}">${v}</option>`).join('');
+    const coreSelect = dialog.querySelector('#crt-srv-core');
+    const versionSelect = dialog.querySelector('#crt-srv-ver');
+    const createButton = dialog.querySelector('.modal-ok');
+    let revision = 0;
+    let preferredVersion;
+    async function loadVersions() {
+      const request = ++revision;
+      preferredVersion = versionSelect.value || preferredVersion;
+      createButton.disabled = versionSelect.disabled = true;
+      versionSelect.replaceChildren(new Option(t('Загрузка…'), ''));
+      try {
+        const r = await ipc.invoke('srv:availableVersions', coreSelect.value);
+        if (!dialog.isConnected || request !== revision) return;
+        if (!r.ok) throw new Error(r.error);
+        if (!r.versions.length) {
+          versionSelect.replaceChildren(new Option(t('Нет доступных версий'), ''));
+          return;
+        }
+        versionSelect.replaceChildren(...r.versions.map(v => new Option(v, v)));
+        if (r.versions.includes(preferredVersion)) versionSelect.value = preferredVersion;
+        createButton.disabled = versionSelect.disabled = false;
+      } catch (err) {
+        if (!dialog.isConnected || request !== revision) return;
+        versionSelect.replaceChildren(new Option(t('Не удалось загрузить версии'), ''));
+        toast('Ошибка: ' + err.message);
+      }
+    }
+    coreSelect.addEventListener('change', loadVersions);
+    await loadVersions();
   }
 
   function showModal({ title, bodyHtml, okText = 'OK', onOk, wide }) {
@@ -2615,7 +2824,7 @@
       D.customServers = await ipc.invoke('srv:listCustom');
       D.managedServers = await ipc.invoke('srv:listManaged');
       normalize();
-      renderInstances();
+      await refreshSidebarLibrary();
       toast('Папка .minecraft: ' + r.path);
     });
     if (mcdirReset) mcdirReset.addEventListener('click', async () => {
@@ -2630,7 +2839,7 @@
         D.instances = await ipc.invoke('mc:getInstalled');
         D.servers = await ipc.invoke('mc:getServers');
         normalize();
-        renderInstances();
+        await refreshSidebarLibrary();
         toast('Папка .minecraft сброшена к стандартной');
       }
     });
@@ -2794,8 +3003,15 @@
       return;
     }
     if (statusEl) statusEl.textContent = 'Загрузка…';
+    const type = _myContentType;
     try {
-      _myContentItems = (await ipc.invoke('modrinth:listInstalled', _myContentType)) || [];
+      const [items, mgl] = await Promise.all([
+        ipc.invoke('modrinth:listInstalled', type),
+        type === 'mod' ? ipc.invoke('mglsc:info').catch(() => null) : null
+      ]);
+      if (!listEl.isConnected || type !== _myContentType) return;
+      _myContentItems = (items || []).filter(it => type !== 'mod' || !/^mglskin/i.test(it.filename));
+      _myContentMglMods = mgl && mgl.enabled ? (mgl.mods || []) : null;
       renderMyContent();
     } catch (e) {
       if (statusEl) statusEl.textContent = 'Ошибка: ' + e.message;
@@ -2806,23 +3022,22 @@
     const statusEl = document.getElementById('mycontent-status');
     if (!listEl) return;
     const all = _myContentItems;
-    if (!all.length) {
+    const mglCard = _myContentType === 'mod' && !_myContentInactive && _myContentMglMods
+      ? renderMglSkinCard(_myContentMglMods) : '';
+    if (!all.length && !mglCard) {
       if (statusEl) statusEl.textContent = '';
       listEl.innerHTML = `<div class="empty">${I.box}<div>Ничего не установлено</div><div class="empty-sub">Перейдите в «Браузер контента», чтобы скачать моды, текстуры или шейдеры</div>${emptyBtns([['browse', `${I.dl} Открыть браузер контента`, true]])}</div>`;
       return;
     }
     const isOff = (it) => /\.disabled$/i.test(it.filename);
-    const isMgl = (it) => /^mglskin/i.test(it.filename);
-    const pool = _myContentInactive ? all.filter(isOff) : all.slice();
-    const mglVer = (it) => (it.filename.match(/(\d+(?:\.\d+)+)(?=\.jar)/) || [])[1] || '0';
-    const mglItems = pool.filter(isMgl).sort((a, b) => cmpVer(mglVer(a), mglVer(b)) || a.filename.localeCompare(b.filename));
-    const items = pool.filter(it => !isMgl(it));
+    const items = _myContentInactive ? all.filter(isOff) : all.slice();
     if (_myContentSort === 'size') items.sort((a, b) => b.size - a.size);
     else if (_myContentSort === 'date') items.sort((a, b) => (b.added || b.mtime) - (a.added || a.mtime));
     else items.sort((a, b) => a.filename.localeCompare(b.filename));
     const offCount = all.filter(isOff).length;
-    if (statusEl) statusEl.textContent = `${all.length} файлов · отключено ${offCount}` + (_myContentInactive ? ` · показано ${pool.length}` : '');
-    if (!pool.length) {
+    if (statusEl) statusEl.textContent = all.length
+      ? `${all.length} файлов · отключено ${offCount}` + (_myContentInactive ? ` · показано ${items.length}` : '') : '';
+    if (!items.length && !mglCard) {
       listEl.innerHTML = `<div class="empty sm">${I.box}<div>Нет отключённых файлов</div></div>`;
       return;
     }
@@ -2830,26 +3045,33 @@
       const off = isOff(it);
       const displayName = it.filename.replace(/\.disabled$/i, '');
       const date = new Date(it.added || it.mtime).toLocaleDateString(MGL_LOCALE);
-      const mgl = isMgl(it);
       return `
-        <div class="mycontent-row ${off ? 'disabled' : ''} ${mgl ? 'mgl-skin' : ''}">
+        <div class="mycontent-row ${off ? 'disabled' : ''}">
           <div class="mycontent-info">
-            <div class="mycontent-name"><span class="${mgl ? 'rainbow-text' : ''}" ${mgl ? 'title="Официальный мод Magma Skin &amp; Cape"' : ''}>${escapeHtml(displayName)}</span>${mgl ? '<em class="mc-sys">системный</em>' : ''}</div>
+            <div class="mycontent-name"><span>${escapeHtml(displayName)}</span></div>
             <div class="mycontent-meta">${fmtSize(it.size)} · добавлено ${date}${off ? ' · <span class="mc-off">отключено</span>' : ''}</div>
           </div>
           <div class="mycontent-actions">
-            ${mgl
-              ? `<span class="mc-state ${off ? 'off' : 'on'}" title="Включается автоматически при запуске подходящей сборки">${off ? 'ожидает' : 'активен'}</span>`
-              : `<div class="switch ${off ? '' : 'on'}" data-mc-toggle="${escapeHtml(it.filename)}" title="${off ? 'Включить' : 'Отключить'}"></div>`}
-            ${mgl
-              ? `<span class="mc-lock" title="Управляется лаунчером. Чтобы убрать - отключите «Использовать MGL S&amp;C» в настройках">${I.lock}</span>`
-              : `<button class="btn-ghost danger" data-mc-remove="${escapeHtml(it.filename)}" title="Удалить">×</button>`}
+            <div class="switch ${off ? '' : 'on'}" data-mc-toggle="${escapeHtml(it.filename)}" title="${off ? 'Включить' : 'Отключить'}"></div>
+            <button class="btn-ghost danger" data-mc-remove="${escapeHtml(it.filename)}" title="Удалить">×</button>
           </div>
         </div>`;
     };
-    listEl.innerHTML = items.map(row).join('')
-      + (mglItems.length ? `<div class="mc-sep"><span>Magma Skin &amp; Cape</span><i></i></div>` + mglItems.map(row).join('') : '');
+    listEl.innerHTML = items.map(row).join('') + mglCard;
     bindMyContentActions();
+  }
+  function renderMglSkinCard(mods) {
+    const byLoader = mglVersionsByLoader(mods);
+    return `<section class="mycontent-row mgl-skin" aria-labelledby="mycontent-mgl-name">
+      <div class="mycontent-name mgl-skin-name" id="mycontent-mgl-name">
+        <span class="rainbow-text">MGL Skin &amp; Cape</span>
+      </div>
+      <dl class="mgl-skin-support">
+        ${['forge', 'neoforge', 'fabric', 'quilt'].map(loader => `<div>
+          <dt>${LOADER[loader]}</dt><dd>${escapeHtml(byLoader[loader]?.join(', ') || 'Нету')}</dd>
+        </div>`).join('')}
+      </dl>
+    </section>`;
   }
   function bindMyContentActions() {
     const listEl = document.getElementById('mycontent-list');
@@ -5944,12 +6166,15 @@
     wrap.addEventListener('click', (e) => { if (e.target === wrap) _javaGuideMajor = 0; });
   }
 
-  const LOADER_NAMES = { forge: 'Forge', fabric: 'Fabric', quilt: 'Quilt', neoforge: 'NeoForge' };
+  function mglVersionsByLoader(mods) {
+    const by = Object.create(null);
+    mods.forEach(m => (by[m.loader] ||= new Set()).add(m.mc));
+    return Object.fromEntries(Object.entries(by).map(([loader, versions]) => [loader, [...versions].sort(cmpVer)]));
+  }
   function mglVersionsText(mods) {
     if (!mods || !mods.length) return 'В assets/MGL нет модов';
-    const by = {};
-    mods.forEach(m => (by[m.loader] = by[m.loader] || []).push(m.mc));
-    return 'Доступно: ' + Object.keys(by).map(l => `${LOADER_NAMES[l] || l} ${by[l].sort((a, b) => cmpVer(a, b)).join(', ')}`).join(' · ');
+    return 'Доступно: ' + Object.entries(mglVersionsByLoader(mods))
+      .map(([loader, versions]) => `${LOADER[loader] || loader} ${versions.join(', ')}`).join(' · ');
   }
   let mglReinstallBusy = false;
   let mglReinstallProgress = null;
@@ -6337,7 +6562,7 @@
         if (D.settings.pinned) D.settings.pinned = D.settings.pinned.filter(x => x !== inst.folder);
       }
       setView(currentView);
-      renderInstances();
+      await refreshSidebarLibrary();
       toast('Сборка удалена: ' + label);
     } else {
       toast('Не удалось удалить: ' + (res && res.error || 'неизвестная ошибка'));
@@ -6373,34 +6598,56 @@
   }
 
   let _sidebarFilter = '';
+  async function refreshSidebarLibrary() {
+    if (window.MglPacks) await window.MglPacks.load();
+    else renderInstances();
+  }
   function renderInstances() {
     const list = document.getElementById('instance-list');
     if (!list) return;
-    if (!(D.instances && D.instances.length)) {
+    const versions = D.instances || [];
+    const packs = D.packs || [];
+    if (!versions.length && !packs.length) {
       list.innerHTML = `<div class="sidebar-empty">Нет установленных версий<br><button type="button" class="sidebar-empty-btn" data-empty-act="install-version">Установить версию</button>
         <button type="button" class="sidebar-empty-btn" data-empty-act="create-pack">Создать сборку</button></div>`;
       return;
     }
     const q = _sidebarFilter.trim().toLowerCase();
-    const items = q
-      ? D.instances.filter(i =>
-          (i.name || '').toLowerCase().includes(q) ||
-          (i.ver || '').toLowerCase().includes(q) ||
-          (i.loader || '').toLowerCase().includes(q) ||
-          (i.loaderName || '').toLowerCase().includes(q))
-      : D.instances;
+    const matches = (name, mc, loader, loaderName) =>
+      !q || [name, mc, loader, loaderName].some(value => String(value || '').toLowerCase().includes(q));
+    const items = [
+      ...versions.filter(i => matches(i.name, i.ver, i.loader, i.loaderName)).map(i => ({
+        id: i.id, name: i.name, ver: i.ver, loader: i.loader !== 'vanilla' ? i.loaderName : '',
+        icon: iconFor(i)
+      })),
+      ...packs.filter(p => matches(p.name, p.mc, p.loader, LOADER[p.loader])).map(p => ({
+        id: p.id, name: p.name, ver: p.mc, loader: LOADER[p.loader] || p.loader,
+        icon: p.icon || artFor('pack:' + p.id), isPack: true
+      }))
+    ];
     if (!items.length) {
       list.innerHTML = `<div class="sidebar-empty">Ничего не найдено</div>`;
       return;
     }
-    list.innerHTML = items.map(inst => `
-      <div class="instance-row" data-play="${inst.id}">
-        <img class="instance-icon" src="${iconFor(inst)}" alt="">
-        <div class="instance-meta"><div class="instance-name">${escapeHtml(inst.name)}</div>
-          <div class="instance-ver">${escapeHtml(inst.ver)}${inst.loader !== 'vanilla' ? ' · ' + inst.loaderName : ''}</div></div>
-      </div>`).join('');
+    const packLabel = window.MglI18n ? MglI18n.t('Сборка').toLowerCase() : 'сборка';
+    list.innerHTML = items.map(inst => {
+      const action = inst.isPack ? 'data-pack-play' : 'data-play';
+      const badge = inst.isPack ? `<span class="instance-pack-label rainbow-text">${packLabel}</span>` : '';
+      return `
+        <div class="instance-row" ${action}="${escapeHtml(inst.id)}">
+          <img class="instance-icon" src="${escapeHtml(inst.icon)}" alt="">
+          <div class="instance-meta"><div class="instance-name">${escapeHtml(inst.name)}</div>
+            <div class="instance-ver"><span class="instance-version-text">${escapeHtml(inst.ver)}${inst.loader ? ' · ' + escapeHtml(inst.loader) : ''}</span>${badge}</div></div>
+        </div>`;
+    }).join('');
     list.querySelectorAll('[data-play]').forEach(el =>
       el.addEventListener('click', () => { const inst = D.instances.find(i => i.id === el.dataset.play); if (inst) doLaunch(inst.folder); }));
+    list.querySelectorAll('[data-pack-play]').forEach(el => el.addEventListener('click', () => {
+      const pack = (D.packs || []).find(p => p.id === el.dataset.packPlay);
+      if (!pack) return;
+      if (pack.ready && pack.state !== 'installing') window.MglPacks.play(pack.id);
+      else window.MglPacks.open(pack.id);
+    }));
   }
   function initSidebarSearch() {
     const inp = document.getElementById('sidebar-search');
@@ -7186,6 +7433,7 @@
 
     if (ipc) {
       ipc.on('mc:progress', (e, d) => setLaunchProgress(d.progress, d.status));
+      ipc.on('mglsc:updated', () => { if (currentView === 'mycontent' && _myContentType === 'mod') loadMyContent(); });
       ipc.on('mc:launched', (e, d) => {
         setLaunchProgress(100, 'Minecraft запущен!');
         const btn = document.getElementById('launch-btn'); if (btn) btn.disabled = false;
@@ -7463,7 +7711,7 @@
     // для scripts/packs.js (Сборки)
     LOADER, artFor, modrinthCard, fmtCount, decorateInstalled, fetchInstalledIndex, uiPrefs, showNoticePlate, formatPlaytime, cmpVer, openVersionPicker, setLaunchProgress,
     get sessions() { return D.sessions || []; },
-    reloadData: async () => { await loadData(); renderInstances(); updateSidebarCounts(); }
+    reloadData: async () => { await loadData(); await refreshSidebarLibrary(); updateSidebarCounts(); }
   };
 
   const SPLASH_TIMEOUT_MS = 30000, SPLASH_MIN_MS = 700;

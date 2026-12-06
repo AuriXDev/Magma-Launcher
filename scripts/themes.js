@@ -42,8 +42,10 @@
   const contrast = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 
   const LOGO_GRAD = 'linear-gradient(180deg, #7ACC90, #57B79E, #36A3A6, #1A8FAF, #1E76A2)';
+  const VICE_GRAD = 'linear-gradient(180deg, #6779EC, #B25BE0, #FF66BB, #FF9B70, #FFDA8A)';
   const PRESETS = [
     { id: 'mgl', name: 'MGL', mode: 'dark', bg: '#071B2A', accent: '#5CC29C', grad: LOGO_GRAD, builtin: true },
+    { id: 'vice-neon', name: 'Vice city', mode: 'dark', bg: '#100C20', accent: '#FF79C6', grad: VICE_GRAD, palette: 'vice' },
     { id: 'magma', name: 'Magma', mode: 'dark', bg: '#0D0F0C', accent: '#4FA66B' },
     { id: 'amethyst', name: 'Аметист', mode: 'dark', bg: '#110A1C', accent: '#9E61FF' },
     { id: 'neon', name: 'Неон', mode: 'dark', bg: '#13081A', accent: '#DF00FF' },
@@ -53,6 +55,7 @@
     { id: 'sunset', name: 'Закат', mode: 'dark', bg: '#16100C', accent: '#FFB07C' },
     { id: 'gold', name: 'Золото', mode: 'dark', bg: '#12100A', accent: '#F2B634' },
     { id: 'mgl-light', name: 'MGL', mode: 'light', bg: '#EEF4F7', accent: '#1C7DA6', grad: LOGO_GRAD },
+    { id: 'vice-neon-light', name: 'Vice city', mode: 'light', bg: '#FFF5F6', accent: '#A52B79', grad: VICE_GRAD, palette: 'vice' },
     { id: 'lavender', name: 'Лаванда', mode: 'light', bg: '#F7F4FC', accent: '#7F00FF' },
     { id: 'lilac', name: 'Сирень', mode: 'light', bg: '#F3EDFF', accent: '#6500C1' },
     { id: 'mint', name: 'Мята', mode: 'light', bg: '#EEF6F4', accent: '#008080' },
@@ -95,6 +98,21 @@
       };
       v['--on-accent'] = contrast(v['--accent'], '#0A0C0A') >= contrast(v['--accent'], '#FFFFFF') ? '#0A0C0A' : '#FFFFFF';
     }
+    if (t.palette === 'vice') Object.assign(v, dark ? {
+      '--panel': '#1B1530', '--panel-raised': '#251D40', '--border': '#3A2D53',
+      '--border-hover': '#805487', '--rail-bg': '#0C0918', '--hero-bg': '#18112F',
+      '--text': '#FFF3FC', '--text-dim': '#C3B4D1', '--text-faint': '#A291B3',
+      '--accent-dim': '#D44B9C', '--accent-hover': '#FF9AD5', '--on-accent': '#21102F',
+      '--vice-action': 'linear-gradient(110deg, #B49AFF, #FF80C8 55%, #FFBE86)',
+      '--vice-action-hover': 'linear-gradient(110deg, #C7B5FF, #FFA1D7 55%, #FFD19F)'
+    } : {
+      '--panel': '#FFFCFE', '--panel-raised': '#F3E7F5', '--border': '#E2CDE1',
+      '--border-hover': '#BA86B6', '--rail-bg': '#F2E6F3', '--hero-bg': '#F8E7F3',
+      '--text': '#2B163B', '--text-dim': '#6E4C73', '--text-faint': '#806785',
+      '--accent-dim': '#8B2068', '--accent-hover': '#862264', '--on-accent': '#FFFFFF',
+      '--vice-action': 'linear-gradient(110deg, #6639AF, #A52B79 55%, #B4404C)',
+      '--vice-action-hover': 'linear-gradient(110deg, #543094, #8B2068 55%, #9C303C)'
+    });
     const rgb = (hex) => hexToRgb(hex).join(',');
     v['--accent-rgb'] = rgb(v['--accent']);
     v['--bg-rgb'] = rgb(v['--bg']);
@@ -107,21 +125,22 @@
   }
 
   const CACHE_KEY = 'mgl.themeVars';
-  function applyVars(vars, mode) {
+  function applyVars(vars, mode, palette) {
     const root = document.documentElement;
     Object.entries(vars).forEach(([k, val]) => root.style.setProperty(k, val));
     root.dataset.theme = mode === 'light' ? 'light' : 'dark';
+    root.dataset.palette = palette || '';
     root.style.colorScheme = mode === 'light' ? 'light' : 'dark';
   }
   function apply(theme) {
     const vars = derive(theme);
-    applyVars(vars, theme.mode);
-    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ vars, mode: theme.mode })); } catch (e) {}
+    applyVars(vars, theme.mode, theme.palette);
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ vars, mode: theme.mode, palette: theme.palette })); } catch (e) {}
     return vars;
   }
   try {
     const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
-    if (cached && cached.vars) applyVars(cached.vars, cached.mode);
+    if (cached && cached.vars) applyVars(cached.vars, cached.mode, cached.palette);
   } catch (e) {}
 
   class ColorPicker {

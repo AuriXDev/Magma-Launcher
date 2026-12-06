@@ -59,7 +59,7 @@ class LauncherSettings {
       try { this.save(); } catch (e) {}
     }
   }
-  save() {
+  save({ throwOnError = false } = {}) {
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       // пишем во временный файл и подменяем - при падении посреди записи settings.json остаётся целым
@@ -68,7 +68,10 @@ class LauncherSettings {
       try { if (!this._skipBak && fs.existsSync(this.file)) fs.copyFileSync(this.file, this.file + '.bak'); } catch (e) {}
       this._skipBak = false;
       fs.renameSync(tmp, this.file);
-    } catch (e) { console.error('settings save error', e); }
+    } catch (e) {
+      if (throwOnError) throw e;
+      console.error('settings save error', e);
+    }
   }
   get(k) { return this.data[k]; }
   set(k, v) { this.data[k] = v; }

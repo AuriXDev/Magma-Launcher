@@ -3,7 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const zlib = require('zlib');
+const { Transform, pipeline } = require('stream');
 const { spawn } = require('child_process');
+const { randomUUID } = require('crypto');
 const MinecraftManager = require('./minecraft-manager');
 const LauncherSettings = require('./settings');
 const PluginHost = require('./plugin-host');
@@ -698,36 +700,31 @@ ipcMain.handle('srv:removeManaged', (e, id) => {
   return { ok: true };
 });
 
-ipcMain.handle('srv:createManaged', async (e, { name, mcVersion, memory }) => {
+const serverCores = require('./server-cores')({ httpsJson, downloadFile });
+const serverInternet = require('./server-internet');
+ipcMain.handle('srv:createManaged', async (e, { name, mcVersion, memory, core = 'vanilla', requestId } = {}) => {
+  name = typeof name === 'string' ? name.trim() : '';
   if (!name || !mcVersion) return { ok: false, error: 'Нужны имя и версия' };
-  const id = 'mgl_' + Date.now().toString(36);
+  const id = 'mgl_' + randomUUID();
   const dir = path.join(minecraftDir(), 'mgl', 'servers', id);
-  try { fs.mkdirSync(dir, { recursive: true }); } catch (err) {}
-  const send = (progress, status) => sendRenderer('srv:createProgress', { id, progress, status });
+  const send = (progress, status) => sendRenderer('srv:createProgress', { id, requestId, progress, status });
   try {
-    send(5, 'Поиск версии…');
-    const manifest = await httpsJson('https://launchermeta.mojang.com/mc/game/version_manifest.json');
-    const vmeta = (manifest.versions || []).find(v => v.id === mcVersion);
-    if (!vmeta) throw new Error('Версия не найдена в манифесте Mojang');
-    send(20, 'Загрузка профиля…');
-    const vdata = await httpsJson(vmeta.url);
-    const srv = vdata.downloads && vdata.downloads.server;
-    if (!srv || !srv.url) throw new Error('У этой версии нет серверного jar');
-    send(35, 'Скачивание server.jar…');
-    await downloadFile(srv.url, path.join(dir, 'server.jar'), (done, total) => {
-      if (total) send(35 + Math.floor((done / total) * 55), `Скачано ${(done / 1024 / 1024).toFixed(1)} / ${(total / 1024 / 1024).toFixed(1)} МБ`);
+    fs.mkdirSync(dir, { recursive: true });
+    const installed = await serverCores.install({
+      core, mcVersion, dir, send, fallbackJavaMajor: serverJavaMajor(mcVersion),
+      getJava: (major, onProgress) => resolveServerJava(major, null, onProgress)
     });
     send(92, 'Настройка…');
     fs.writeFileSync(path.join(dir, 'eula.txt'), '# EULA accepted via MGL2\neula=true\n');
     if (!fs.existsSync(path.join(dir, 'server.properties'))) {
       fs.writeFileSync(path.join(dir, 'server.properties'),
-        `motd=${name}\nserver-port=25565\nmax-players=20\nonline-mode=false\n`);
+        `motd=${encodePropValue(name)}\nserver-port=25565\nmax-players=20\nonline-mode=false\n`);
     }
     const list = settings.get('managedServers') || [];
-    const javaMajor = vdata.javaVersion && vdata.javaVersion.majorVersion ? vdata.javaVersion.majorVersion : undefined;
-    const entry = { id, name, mcVersion, memory: memory || 1024, createdAt: Date.now(), dir, javaMajor };
-    list.push(entry);
-    settings.update({ managedServers: list }); settings.save();
+    const entry = { id, name, mcVersion, memory: memory || 1024, createdAt: Date.now(), dir, ...installed };
+    settings.update({ managedServers: list.concat(entry) });
+    try { settings.save({ throwOnError: true }); }
+    catch (err) { settings.update({ managedServers: list }); throw err; }
     send(100, 'Готово!');
     return { ok: true, entry };
   } catch (err) {
@@ -737,14 +734,14 @@ ipcMain.handle('srv:createManaged', async (e, { name, mcVersion, memory }) => {
   }
 });
 
-ipcMain.handle('srv:availableVersions', async () => {
+ipcMain.handle('srv:availableVersions', async (e, core = 'vanilla') => {
   try {
-    const m = await httpsJson('https://launchermeta.mojang.com/mc/game/version_manifest.json');
-    return (m.versions || []).filter(v => v.type === 'release').map(v => v.id).slice(0, 60);
-  } catch (e) { return ['1.21.1', '1.20.4', '1.20.1', '1.19.4', '1.18.2', '1.17.1', '1.16.5', '1.12.2']; }
+    return { ok: true, versions: await serverCores.availableVersions(core) };
+  } catch (err) { return { ok: false, error: err.message }; }
 });
 
 const serverProcs = new Map();   // id -> { child, state, startedAt, stopping, restart, killTimer }
+const serverNetworkCleanup = new Map();
 const serverLogs = new Map();    // id -> [{t, line, stream}]
 const SERVER_LOG_MAX = 1500;
 function managedEntry(id) { return (settings.get('managedServers') || []).find(s => s.id === id); }
@@ -760,7 +757,32 @@ function srvLog(id, line, stream) {
 function srvState(id, state, extra) {
   const p = serverProcs.get(id);
   if (p) p.state = state;
-  sendRenderer('srv:state', { id, state, pid: p && p.child ? p.child.pid : null, startedAt: p ? p.startedAt : null, ...(extra || {}) });
+  sendRenderer('srv:state', { id, state, pid: p && p.child ? p.child.pid : null, startedAt: p ? p.startedAt : null,
+    internet: p?.internet || null, ...(extra || {}) });
+}
+
+async function publishManagedServer(id, proc, java, props) {
+  const active = () => serverProcs.get(id) === proc && proc.state === 'running';
+  const update = internet => {
+    if (!active()) return;
+    proc.internet = internet;
+    srvState(id, 'running');
+    if (internet.error) srvLog(id, 'Доступ из интернета: ' + internet.error, 'system');
+    if (internet.address) srvLog(id, 'Внешний адрес: ' + internet.address, 'system');
+  };
+  update({ state: 'starting' });
+  try {
+    if (props['online-mode'] !== 'true') throw new Error('Для доступа из интернета включите online-mode');
+    const connection = await serverInternet.publish({
+      java, port: +(props['server-port'] || 25565), bind: props['server-ip'], active,
+      onLost: error => update({ state: 'failed', error: error.message })
+    });
+    if (!active()) { await connection.close(); return; }
+    proc.connection = connection;
+    update({ state: 'mapped', address: connection.address });
+  } catch (error) {
+    update({ state: 'failed', error: error.message });
+  }
 }
 function readServerProps(id) {
   const out = {};
@@ -782,38 +804,43 @@ function encodePropValue(v) {
 }
 function serverJavaMajor(mc) {
   const p = String(mc || '').split('.').map(n => parseInt(n, 10) || 0);
-  if (p[0] !== 1) return 21;
+  if (p[0] !== 1) return p[0] >= 26 ? 25 : 21;
   const minor = p[1], patch = p[2] || 0;
   if (minor >= 21 || (minor === 20 && patch >= 5)) return 21;
   if (minor >= 18) return 17;
   if (minor === 17) return 16;
   return 8;
 }
+async function resolveServerJava(major, javaPath, onProgress) {
+  let java = manager.resolveLaunchJava(major, javaPath);
+  if (!java) java = await manager.ensureJava(major, onProgress);
+  if (!java) throw new Error('Не удалось получить Java ' + major);
+  const consoleJava = path.join(path.dirname(java), 'java.exe');
+  return /javaw\.exe$/i.test(java) && fs.existsSync(consoleJava) ? consoleJava : java;
+}
 async function startManagedServer(id) {
+  if (serverNetworkCleanup.has(id)) await serverNetworkCleanup.get(id);
   const entry = managedEntry(id);
   if (!entry) return { ok: false, error: 'Сервер не найден' };
   if (serverProcs.has(id)) return { ok: false, error: 'Сервер уже запущен' };
   const dir = managedDir(id);
-  if (!fs.existsSync(path.join(dir, 'server.jar'))) return { ok: false, error: 'Нет server.jar - пересоздайте сервер' };
+  let targetArgs;
+  try { targetArgs = serverCores.launchArgs(dir, entry.launch); }
+  catch (err) { return { ok: false, error: err.message }; }
   const proc = { child: null, state: 'starting', startedAt: Date.now(), stopping: false, restart: false, killTimer: null };
   serverProcs.set(id, proc);
   srvState(id, 'starting');
   try {
     const major = entry.javaMajor || serverJavaMajor(entry.mcVersion);
     srvLog(id, `Подготовка Java ${major}…`, 'system');
-    let java = entry.javaPath && fs.existsSync(entry.javaPath) ? entry.javaPath : manager.resolveLaunchJava(major, null);
-    if (!java) {
-      srvLog(id, `Java ${major} не найдена - загрузка…`, 'system');
-      java = await manager.ensureJava(major, (p, s) => sendRenderer('java:installProgress', { major, progress: p, status: s }));
-    }
-    if (!java) throw new Error('Не удалось получить Java ' + major);
-    const console_ = path.join(path.dirname(java), 'java.exe');
-    if (/javaw\.exe$/i.test(java) && fs.existsSync(console_)) java = console_;
+    const java = await resolveServerJava(major, entry.javaPath, (progress, status) =>
+      sendRenderer('java:installProgress', { major, progress, status }));
     const mem = entry.memory || 1024;
     const args = [`-Xmx${mem}M`, `-Xms${Math.min(mem, 512)}M`]
-      .concat(MinecraftManager.splitArgs(entry.jvmArgs || ''), ['-jar', 'server.jar', 'nogui']);
+      .concat(MinecraftManager.splitArgs(entry.jvmArgs || ''), targetArgs);
     srvLog(id, `> ${path.basename(java)} ${args.join(' ')}`, 'system');
-    if (!serverProcs.has(id)) return { ok: false, error: 'Запуск отменён' };
+    if (serverProcs.get(id) !== proc) return { ok: false, error: 'Запуск отменён' };
+    const startProps = readServerProps(id);
     const child = spawn(java, args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     proc.child = child;
     srvState(id, 'starting');
@@ -830,8 +857,8 @@ async function startManagedServer(id) {
           srvLog(id, line, label);
           try { extras.onServerLine(id, line); } catch (err) {}
           if (proc.state === 'starting' && /Done \(\d/.test(line)) {
-            const props = readServerProps(id);
-            srvState(id, 'running', { port: +(props['server-port'] || 25565) });
+            srvState(id, 'running', { port: +(startProps['server-port'] || 25565) });
+            if (entry.internetAccess) proc.publishing = publishManagedServer(id, proc, java, startProps);
           }
         }
       });
@@ -844,16 +871,23 @@ async function startManagedServer(id) {
       serverProcs.delete(id);
       srvState(id, 'stopped', { code: -1, crashed: true });
     });
-    child.on('exit', (code) => {
+    child.on('exit', async (code) => {
       clearTimeout(proc.killTimer);
+      const cleanup = proc.connection?.close() || proc.publishing;
+      if (cleanup) serverNetworkCleanup.set(id, cleanup);
       serverProcs.delete(id);
       try { extras.onServerStopped(id); } catch (err) {}
       srvLog(id, `Процесс завершён (код ${code})`, 'system');
       srvState(id, 'stopped', { code, crashed: !proc.stopping && code !== 0 });
-      if (proc.restart) setTimeout(() => startManagedServer(id), 600);
+      if (cleanup) {
+        try { await cleanup; } catch (err) { console.warn('[MGL2] UPnP cleanup', err.message); }
+        finally { serverNetworkCleanup.delete(id); }
+      }
+      if (proc.restart && !quittingApp) setTimeout(() => startManagedServer(id), 600);
     });
     return { ok: true };
   } catch (err) {
+    if (serverProcs.get(id) !== proc) return { ok: false, error: 'Запуск отменён' };
     if (err && err.code === 'JAVA_MISSING') sendRenderer('java:missing', { major: err.major, server: id });
     serverProcs.delete(id);
     srvLog(id, 'Ошибка: ' + err.message, 'stderr');
@@ -889,7 +923,7 @@ ipcMain.handle('srv:command', (e, { id, command }) => {
 ipcMain.handle('srv:getLog', (e, id) => serverLogs.get(id) || []);
 ipcMain.handle('srv:clearLog', (e, id) => { serverLogs.set(id, []); return { ok: true }; });
 ipcMain.handle('srv:status', () => Array.from(serverProcs.entries()).map(([id, p]) => ({
-  id, state: p.state, pid: p.child ? p.child.pid : null, startedAt: p.startedAt
+  id, state: p.state, pid: p.child ? p.child.pid : null, startedAt: p.startedAt, internet: p.internet || null
 })));
 const extras = require('./extras')({
   ipcMain, shell, clipboard, nativeImage, settings, minecraftDir: () => minecraftDir(), instances, sendRenderer: (ch, d) => sendRenderer(ch, d),
@@ -954,6 +988,7 @@ ipcMain.handle('srv:updateManaged', (e, { id, patch }) => {
   if (typeof p.jvmArgs === 'string') it.jvmArgs = p.jvmArgs;
   if (typeof p.name === 'string' && p.name.trim()) it.name = p.name.trim();
   if ('autoStart' in p) it.autoStart = !!p.autoStart;
+  if (typeof p.internetAccess === 'boolean') it.internetAccess = p.internetAccess;
   if ('restartHours' in p) it.restartHours = Math.max(0, Math.min(168, +p.restartHours || 0));
   if ('backupHours' in p) it.backupHours = Math.max(0, Math.min(168, +p.backupHours || 0));
   settings.update({ managedServers: list }); settings.save();
@@ -962,17 +997,22 @@ ipcMain.handle('srv:updateManaged', (e, { id, patch }) => {
 let quittingWithServers = false;
 app.on('before-quit', (e) => {
   quittingApp = true;
-  if (quittingWithServers || !serverProcs.size) return;
+  if (quittingWithServers || (!serverProcs.size && !serverNetworkCleanup.size)) return;
   e.preventDefault();
   quittingWithServers = true;
   for (const id of Array.from(serverProcs.keys())) stopManagedServer(id);
   const deadline = setTimeout(() => { for (const p of serverProcs.values()) { try { p.child && p.child.kill(); } catch (err) {} } app.quit(); }, 20000);
-  const poll = setInterval(() => { if (!serverProcs.size) { clearInterval(poll); clearTimeout(deadline); app.quit(); } }, 300);
+  const poll = setInterval(() => {
+    if (!serverProcs.size && !serverNetworkCleanup.size) { clearInterval(poll); clearTimeout(deadline); app.quit(); }
+  }, 300);
 });
+function downloadUserAgent() {
+  return `MagmaLauncher/${app.getVersion()} (https://github.com/AuriXDev/Magma-Launcher)`;
+}
 function netBuffer(url) {
   return new Promise((resolve, reject) => {
     const req = net.request({ url, redirect: 'follow', useSessionCookies: false });
-    req.setHeader('User-Agent', 'MGL2/0.1');
+    req.setHeader('User-Agent', downloadUserAgent());
     req.on('response', res => {
       if (res.statusCode >= 300) return reject(new Error('HTTP ' + res.statusCode + ' ' + url));
       const chunks = [];
@@ -1013,28 +1053,52 @@ async function httpsJson(url) {
   }
   throw lastErr;
 }
-function downloadFile(url, dest, onProgress) {
+function downloadFile(url, dest, onProgress, { idleTimeout } = {}) {
   return new Promise((resolve, reject) => {
     const req = net.request({ url, redirect: 'follow', useSessionCookies: false });
-    req.setHeader('User-Agent', 'MGL2/0.1');
+    req.setHeader('User-Agent', downloadUserAgent());
+    let timer, transfer, failure;
+    const fail = (err) => {
+      clearTimeout(timer);
+      if (transfer) transfer.destroy(err);
+      else reject(err);
+    };
+    const resetTimer = () => {
+      if (!idleTimeout) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        failure = new Error('Истекло время ожидания загрузки ядра');
+        fail(failure);
+        req.abort();
+      }, idleTimeout);
+    };
     req.on('response', res => {
-      if (res.statusCode >= 300) return reject(new Error('HTTP ' + res.statusCode));
+      if (res.statusCode >= 300) { res.resume(); fail(new Error('HTTP ' + res.statusCode)); return; }
       const total = parseInt(res.headers['content-length'] || '0', 10);
       try { fs.mkdirSync(path.dirname(dest), { recursive: true }); } catch (e) {}
       const out = fs.createWriteStream(dest);
       let done = 0, lastTick = 0;
-      res.on('data', c => {
-        done += c.length;
-        // прогресс - не чаще ~7 раз в секунду: иначе тысячи IPC-сообщений в секунду забивают окно («не отвечает») и грузят процессор
-        if (onProgress) { const now = Date.now(); if (now - lastTick >= 150) { lastTick = now; onProgress(done, total); } }
-        // backpressure: не копим весь файл в памяти, пока диск не успевает
-        if (out.write(c) === false) { res.pause(); out.once('drain', () => res.resume()); }
+      transfer = new Transform({
+        transform(chunk, encoding, callback) {
+          resetTimer();
+          done += chunk.length;
+          // Не чаще семи обновлений прогресса в секунду.
+          if (onProgress && Date.now() - lastTick >= 150) {
+            lastTick = Date.now();
+            onProgress(done, total);
+          }
+          callback(null, chunk);
+        }
       });
-      res.on('end', () => { if (onProgress) onProgress(done, total); out.end(() => resolve()); });
-      res.on('error', reject);
-      out.on('error', reject);
+      pipeline(res, transfer, out, err => {
+        clearTimeout(timer);
+        if (failure || err) return reject(failure || err);
+        if (onProgress) onProgress(done, total);
+        resolve();
+      });
     });
-    req.on('error', reject);
+    req.on('error', fail);
+    resetTimer();
     req.end();
   });
 }
@@ -1250,6 +1314,28 @@ ipcMain.handle('dialog:saveFile', async (e, params) => {
 });
 
 const MODRINTH_API = 'https://api.modrinth.com/v2';
+const worlds = require('./worlds')({ downloadFile, httpsJson });
+ipcMain.handle('worlds:catalog', () => worlds.catalog);
+ipcMain.handle('worlds:search', async (e, params) => {
+  try { return { ok: true, ...await worlds.search(params) }; }
+  catch (error) { return { ok: false, error: error.message }; }
+});
+ipcMain.handle('worlds:detail', async (e, id) => {
+  try { return { ok: true, world: await worlds.detail(id) }; }
+  catch (error) { return { ok: false, error: error.message }; }
+});
+ipcMain.handle('worlds:targets', () => instances.list().map(p => ({ id: p.id, name: p.name, mc: p.mc })));
+ipcMain.handle('worlds:install', async (e, params = {}) => {
+  try {
+    if (params.instance && !instances.list().some(p => p.id === params.instance)) throw new Error('Сборка не найдена');
+    const root = params.instance ? instances.dirOf(params.instance) : minecraftDir();
+    const result = await worlds.install({
+      id: params.id, gameVersion: params.gameVersion || '', root,
+      progress: (done, total) => sendRenderer('worlds:progress', { id: params.id, progress: total ? Math.floor(done / total * 95) : 0 })
+    });
+    return { ok: true, ...result };
+  } catch (error) { return { ok: false, error: error.message }; }
+});
 // root - папка сборки (instances/<id>) или null = общая .minecraft
 function contentRoot(p) { return p && p.instance ? instances.dirOf(p.instance) : null; }
 function contentDirFor(projectType, root) {
@@ -1709,39 +1795,59 @@ function mglEnsureCopies(modsDir) {
   });
   return copied;
 }
-function mglRemoveAll() {
-  const dir = contentDirFor('mod');
+function mglRemoveCopies(dir, keepFile) {
   let removed = 0, failed = 0;
-  mglBundled().forEach(a => {
-    [a.file, a.file + '.disabled'].forEach(n => {
-      const p = path.join(dir, n);
-      try { if (fs.existsSync(p)) { fs.unlinkSync(p); removed++; } } catch (e) { failed++; }
-    });
-  });
+  let files;
+  try { files = fs.readdirSync(dir, { withFileTypes: true }); }
+  catch (e) { return { removed, failed: e.code === 'ENOENT' ? 0 : 1 }; }
+  for (const file of files) {
+    if (!file.isFile() || file.name === keepFile || !MGL_NAME_RE.test(file.name.replace(/\.disabled$/i, ''))) continue;
+    try { fs.unlinkSync(path.join(dir, file.name)); removed++; } catch (e) { failed++; }
+  }
   return { removed, failed };
 }
-function mglApplyForLaunch(folder, modsDir) {
-  const info = instanceInfo(folder);
-  mglEnsureCopies(modsDir);
-  const dir = modsDir || contentDirFor('mod');
+function mglRemoveAll() {
+  const roots = [null, ...instances.list().map(p => instances.dirOf(p.id))];
+  let removed = 0, failed = 0;
+  for (const root of roots) {
+    const result = mglRemoveCopies(contentDirFor('mod', root));
+    removed += result.removed;
+    failed += result.failed;
+  }
+  return { removed, failed };
+}
+function mglApplyForLaunch(info, gameDir) {
+  const dir = contentDirFor('mod', gameDir);
   const list = mglBundled();
   let wanted = null;
   if (info.loader !== 'vanilla') {
     wanted = list.find(a => a.loader === info.loader && a.mc === info.mc)
       || (info.loader === 'quilt' ? list.find(a => a.loader === 'fabric' && a.mc === info.mc) : null) || null;
   }
-  list.forEach(a => {
-    const live = path.join(dir, a.file), off = live + '.disabled';
-    const want = wanted && wanted.file === a.file;
-    try {
-      if (want) {
-        if (fs.existsSync(live)) { if (fs.existsSync(off)) fs.unlinkSync(off); }
-        else if (fs.existsSync(off)) fs.renameSync(off, live);
-      } else if (fs.existsSync(live)) {
-        if (fs.existsSync(off)) fs.unlinkSync(live); else fs.renameSync(live, off);
+  if (gameDir) {
+    if (mglRemoveCopies(dir, wanted?.file).failed) throw new Error('Не удалось убрать старые файлы MGL S&C из сборки');
+    if (wanted) {
+      fs.mkdirSync(dir, { recursive: true });
+      const live = path.join(dir, wanted.file);
+      if (!fs.existsSync(live) || !fs.readFileSync(live).equals(fs.readFileSync(wanted.src))) {
+        fs.copyFileSync(wanted.src, live);
       }
-    } catch (e) { console.warn('[MGL2] MGL S&C toggle', a.file, e.message); }
-  });
+    }
+  } else {
+    mglEnsureCopies();
+    list.forEach(a => {
+      const live = path.join(dir, a.file), off = live + '.disabled';
+      const want = wanted && wanted.file === a.file;
+      try {
+        if (want) {
+          if (fs.existsSync(live)) { if (fs.existsSync(off)) fs.unlinkSync(off); }
+          else if (fs.existsSync(off)) fs.renameSync(off, live);
+        } else if (fs.existsSync(live)) {
+          if (fs.existsSync(off)) fs.unlinkSync(live); else fs.renameSync(live, off);
+        }
+      } catch (e) { console.warn('[MGL2] MGL S&C toggle', a.file, e.message); }
+    });
+  }
   if (wanted) return { ok: true, file: wanted.file };
   const names = { forge: 'Forge', fabric: 'Fabric', quilt: 'Quilt', neoforge: 'NeoForge', vanilla: 'Vanilla' };
   const have = list.map(a => `${names[a.loader] || a.loader} ${a.mc}`).join(', ');
@@ -2163,12 +2269,18 @@ ipcMain.handle('mc:launch', async (e, args) => {
     if (settings.get('useMglSc')) {
       send(10, 'MGL S&C…');
       try {
-        const r = mglApplyForLaunch(folder, gameDir ? path.join(gameDir, 'mods') : null);
+        const info = inst && inst.loader && inst.mc ? inst : instanceInfo(folder);
+        const r = mglApplyForLaunch(info, gameDir);
         if (!r.ok) {
           sendRenderer('mc:notice', { level: 'error', text: r.message });
           sendRenderer('mc:log', { folder: key, stream: 'stderr', line: '[MGL S&C] ' + r.message });
         } else sendRenderer('mc:log', { folder: key, stream: 'stdout', line: '[MGL S&C] включён ' + r.file });
-      } catch (err) { console.warn('[MGL2] MGL S&C', err.message); }
+      } catch (err) {
+        sendRenderer('mc:notice', { level: 'error', text: 'Ошибка MGL S&C: ' + err.message });
+        sendRenderer('mc:log', { folder: key, stream: 'stderr', line: '[MGL S&C] ' + err.message });
+      }
+    } else if (gameDir && mglRemoveCopies(contentDirFor('mod', gameDir)).failed) {
+      sendRenderer('mc:notice', { level: 'error', text: 'Не удалось убрать старые файлы MGL S&C из сборки' });
     }
     if (settings.get('autoBackupWorlds') !== false) {
       send(11, 'Резервные копии миров…');
