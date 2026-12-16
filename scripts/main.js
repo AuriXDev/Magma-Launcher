@@ -1143,6 +1143,28 @@ ipcMain.handle('fetch-json', async (e, url) => {
 });
 
 const isPng = (b) => b && b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47;
+const mineSkin = require('./mineskin');
+ipcMain.handle('mineskin:page', async (_, after) => {
+  try { return await mineSkin.page(after); }
+  catch (err) { return { error: err.message }; }
+});
+ipcMain.handle('mineskin:texture', async (_, item) => {
+  try { return { url: await mineSkin.texture(item) }; }
+  catch (err) { return { error: err.message }; }
+});
+ipcMain.handle('wardrobe:save', async (event, { name, data }) => {
+  if (event.sender !== mainWindow?.webContents || !Buffer.isBuffer(data) && !(data instanceof Uint8Array)) return { error: 'Ошибка PNG' };
+  const bytes = Buffer.from(data);
+  if (bytes.length > 24 * 1024 * 1024 || !isPng(bytes)) return { error: 'Ошибка PNG' };
+  const r = await dialog.showSaveDialog(mainWindow, {
+    title: 'Сохранить PNG', defaultPath: path.basename(String(name || 'MGL.png')),
+    filters: [{ name: 'PNG', extensions: ['png'] }]
+  });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  try { await fs.promises.writeFile(r.filePath, bytes); return { ok: true }; }
+  catch { return { error: 'Не удалось сохранить PNG' }; }
+});
+
 ipcMain.handle('skin:fetch', async (e, { mode, value } = {}) => {
   try {
     value = String(value || '').trim();
@@ -1152,6 +1174,15 @@ ipcMain.handle('skin:fetch', async (e, { mode, value } = {}) => {
       if (!isPng(buf)) return { ok: false, error: 'По ссылке не PNG-изображение' };
       const name = decodeURIComponent((value.split(/[?#]/)[0].split('/').pop() || 'skin')).replace(/\.png$/i, '') || 'skin';
       return { ok: true, data: buf.toString('base64'), name };
+    }
+    if (mode === 'ely' || mode === 'elyCape') {
+      if (!/^[a-z0-9_-]{1,32}$/i.test(value)) return { ok: false, error: 'Проверьте никнейм' };
+      const url = 'https://skinsystem.ely.by/' + (mode === 'ely' ? 'skins/' : 'cloaks/') + encodeURIComponent(value) + '.png';
+      const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+      if (!r.ok) return { ok: false, error: r.status === 404 ? 'Текстура не найдена' : 'Ely.by · HTTP ' + r.status };
+      const bytes = Buffer.from(await r.arrayBuffer());
+      if (bytes.length > 4194304 || !isPng(bytes)) return { ok: false, error: 'Ошибка PNG' };
+      return { ok: true, data: bytes.toString('base64'), name: value };
     }
     if (mode === 'nick') {
       if (!/^[A-Za-z0-9_]{2,16}$/.test(value)) return { ok: false, error: 'Ник: 2–16 символов, латиница, цифры, _' };

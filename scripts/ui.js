@@ -39,7 +39,7 @@
 
   const TITLES = {
     home: 'Главная', news: 'Новости', mycontent: 'Мой контент', browse: 'Браузер контента', library: 'Библиотека', packs: 'Сборки', pack: 'Сборка',
-    servers: 'Серверы', sessions: 'Активные сессии', skins: 'Скины', settings: 'Настройки', plugins: 'Плагины'
+    servers: 'Серверы', sessions: 'Активные сессии', skins: 'Гардероб', settings: 'Настройки', plugins: 'Плагины'
   };
 
   const UiBus = (function () {
@@ -52,7 +52,7 @@
 
   const NEWS_URL = 'https://gist.githubusercontent.com/AuriXDev/664e23438029adb3993d89fa2213dbfe/raw/data.json';
   const NEWS_REFRESH_MS = 20 * 60 * 1000;
-  const LAUNCHER_VERSION = '2.1.0-alpha.2';
+  const LAUNCHER_VERSION = '2.1.0-alpha.3';
   let _newsItems = [];
   let _newsLoaded = false;
   let _remoteMeta = { latestVersion: null, updateRepo: null };
@@ -954,40 +954,6 @@
       </div>`;
     },
 
-    skins() {
-      return `
-      <div class="view">
-        <div class="page-head"><div class="page-title">Менеджер скинов</div>
-          <div class="page-sub">Добавляйте скины (PNG, по нику или ссылке) - они сохраняются в <code class="path">.minecraft/mgl/skin/</code></div></div>
-        <input type="file" id="skin-file" accept="image/png,.png" hidden>
-        <input type="file" id="cape-file" accept="image/png,.png" hidden>
-        <div class="skin-layout">
-          <div class="skin-preview">
-            <div class="skin-stage" id="skin-stage"><canvas id="skin-canvas"></canvas></div>
-            <div class="skin-name" id="skin-active-name">-</div>
-            <div class="account-tabs skin-model-tabs" id="skin-model-tabs" title="Тип модели: Classic - руки 4 px (Steve), Slim - 3 px (Alex)">
-              <button class="account-tab" data-skin-model="auto">Авто</button>
-              <button class="account-tab" data-skin-model="classic">Classic</button>
-              <button class="account-tab" data-skin-model="slim">Slim</button>
-            </div>
-            <div class="skin-model-hint" id="skin-model-hint"></div>
-            <div class="skin-actions">
-              <button class="btn" id="skin-upload-btn">Добавить ▾</button>
-              <button class="btn primary" id="skin-apply-btn">Применить</button>
-            </div>
-            <div class="skin-hint" id="skin-folder-hint"></div>
-          </div>
-          <div>
-            <div class="section-title" style="margin-bottom:14px">Мои скины</div>
-            <div class="skin-grid" id="skin-grid"></div>
-            <div class="skin-divider"></div>
-            <div class="section-title" style="margin-bottom:14px">Плащи</div>
-            <div class="skin-grid" id="cape-grid"></div>
-          </div>
-        </div>
-      </div>`;
-    },
-
     servers() {
       const custom = D.customServers || [];
       const managed = D.managedServers || [];
@@ -1671,329 +1637,6 @@
       const now = Date.now();
       clicks = clicks.filter(t => now - t < 1500); clicks.push(now);
       if (clicks.length >= 5) { clicks = []; setHeroGame(hero, true); }
-    });
-  }
-
-  let skinViewer = null, currentSkinUrl = null, currentCapeUrl = null, currentSkinFile = null;
-  function disposeViewer() { if (skinViewer) { try { skinViewer.dispose(); } catch (e) {} skinViewer = null; } }
-  const SKIN_MODEL_NAME = { classic: 'Classic (Steve)', slim: 'Slim (Alex)' };
-  function currentSkinModel() { return currentSkinFile && window.SkinStore ? SkinStore.getModel(currentSkinFile) : 'auto'; }
-  function syncSkinModelUi(detected) {
-    const tabs = document.getElementById('skin-model-tabs'), hint = document.getElementById('skin-model-hint');
-    if (!tabs) return;
-    const m = currentSkinModel();
-    tabs.querySelectorAll('[data-skin-model]').forEach(b => b.classList.toggle('active', b.dataset.skinModel === m));
-    tabs.classList.toggle('disabled', !currentSkinFile);
-    if (!hint) return;
-    if (!currentSkinFile) { hint.textContent = ''; return; }
-    if (m !== 'auto') { hint.textContent = 'В игре: ' + SKIN_MODEL_NAME[m]; return; }
-    const d = detected || SkinStore.effectiveModel(currentSkinFile);
-    hint.textContent = 'Определено автоматически: ' + (SKIN_MODEL_NAME[d] || SKIN_MODEL_NAME.classic);
-  }
-  function bindSkinModelTabs() {
-    const tabs = document.getElementById('skin-model-tabs');
-    if (!tabs) return;
-    tabs.querySelectorAll('[data-skin-model]').forEach(b => b.addEventListener('click', () => {
-      if (!currentSkinFile) return;
-      SkinStore.setModel(currentSkinFile, b.dataset.skinModel);
-      const card = document.querySelector(`#skin-grid .skin-card[data-skin="${CSS.escape(currentSkinFile)}"]`);
-      if (card) card.classList.toggle('slim', b.dataset.skinModel === 'slim');
-      renderModel();
-    }));
-  }
-
-  function renderModel() {
-    const canvas = document.getElementById('skin-canvas');
-    const stage = document.getElementById('skin-stage');
-    if (!canvas || !stage || !currentSkinUrl) return;
-    if (typeof window.skinview3d === 'undefined') {
-      stage.innerHTML = `<img src="${currentSkinUrl}" style="width:96px;image-rendering:pixelated">`; return;
-    }
-    const w = stage.clientWidth || 180, h = stage.clientHeight || 240;
-    const m = currentSkinModel(), file = currentSkinFile;
-    const model = m === 'slim' ? 'slim' : m === 'classic' ? 'default' : 'auto-detect';
-    try {
-      if (!skinViewer) {
-        skinViewer = new skinview3d.SkinViewer({ canvas, width: w, height: h });
-        skinViewer.animation = new skinview3d.WalkingAnimation();
-        skinViewer.animation.speed = 0.6; skinViewer.zoom = 0.85;
-        skinViewer.controls.enableZoom = true;
-        if (skinViewer.camera) skinViewer.camera.position.z = 55;
-      } else skinViewer.setSize(w, h);
-      const viewer = skinViewer;
-      Promise.resolve(viewer.loadSkin(currentSkinUrl, { model })).then(() => {
-        if (viewer !== skinViewer || file !== currentSkinFile) return;
-        let det = null;
-        try { det = viewer.playerObject.skin.modelType === 'slim' ? 'slim' : 'classic'; } catch (e) {}
-        // авто-определение запоминаем - по нему main выбирает модель для MGL S&C при запуске
-        if (det && m === 'auto' && file && window.SkinStore) SkinStore.setDetected(file, det);
-        syncSkinModelUi(m === 'auto' ? det : null);
-      }).catch(() => syncSkinModelUi());
-      if (currentCapeUrl) {
-        const p = skinViewer.loadCape(currentCapeUrl);
-        if (p && p.catch) p.catch(err => {
-          console.warn('cape load failed', err);
-          currentCapeUrl = null;
-          try { skinViewer.loadCape(null); } catch (e) {}
-          toast('Не удалось загрузить плащ (нужен размер 64×32)');
-        });
-      } else {
-        try { const r = skinViewer.loadCape(null); if (r && r.catch) r.catch(() => {}); }
-        catch (e) { try { skinViewer.playerObject.cape.visible = false; skinViewer.playerObject.elytra.visible = false; } catch (e2) {} }
-      }
-    } catch (e) { stage.innerHTML = `<img src="${currentSkinUrl}" style="width:96px;image-rendering:pixelated">`; }
-  }
-
-  function refreshSkinGrid() {
-    const grid = document.getElementById('skin-grid');
-    if (!grid) return;
-    const skins = window.SkinStore ? SkinStore.list() : [];
-    grid.innerHTML = skins.map(s => skinCardHtml(s, 'skin')).join('') + `
-      <div class="skin-card add-skin" id="skin-add-card">${I.plus}<div class="skin-card-name" style="margin-top:8px">Добавить</div></div>`;
-    const active = skins.find(s => s.active) || skins[0];
-    const nameEl = document.getElementById('skin-active-name');
-    if (active) { if (nameEl) nameEl.textContent = active.name; currentSkinUrl = active.url; currentSkinFile = active.file; renderModel(); }
-    else { currentSkinFile = null; if (nameEl) nameEl.textContent = 'Нет скинов'; syncSkinModelUi(); }
-    updateAvatars();
-    grid.querySelectorAll('.skin-card[data-skin]').forEach(card =>
-      card.addEventListener('click', () => {
-        grid.querySelectorAll('.skin-card').forEach(c => c.classList.remove('active'));
-        card.classList.add('active');
-        document.getElementById('skin-active-name').textContent = card.querySelector('.skin-card-name').textContent;
-        currentSkinUrl = card.dataset.url; currentSkinFile = card.dataset.skin; renderModel();
-      }));
-    const addCard = grid.querySelector('#skin-add-card');
-    addCard.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const r = addCard.getBoundingClientRect();
-      showSkinAddMenu(r.left, r.bottom + 4);
-    });
-    bindSkinCardMenus(grid, 'skin');
-  }
-
-  let _skinAddBound = false;
-  function showSkinAddMenu(x, y) {
-    const menu = document.getElementById('skin-add-menu');
-    if (!menu) { document.getElementById('skin-file').click(); return; }
-    hideSkinMenu();
-    menu.classList.remove('hidden');
-    menu.style.visibility = 'hidden';
-    menu.style.left = '0px'; menu.style.top = '0px';
-    const w = menu.offsetWidth, h = menu.offsetHeight;
-    menu.style.left = Math.min(window.innerWidth - w - 8, Math.max(8, x)) + 'px';
-    menu.style.top = Math.min(window.innerHeight - h - 8, y) + 'px';
-    menu.style.visibility = '';
-    if (_skinAddBound) return;
-    _skinAddBound = true;
-    const hide = () => menu.classList.add('hidden');
-    menu.querySelectorAll('[data-addmode]').forEach(btn => btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      hide();
-      const mode = btn.dataset.addmode;
-      if (mode === 'png') document.getElementById('skin-file').click();
-      else showSkinFetchModal(mode);
-    }));
-    document.addEventListener('click', hide);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
-    window.addEventListener('resize', hide);
-    window.addEventListener('scroll', hide, true);
-  }
-
-  async function fetchSkinPng(mode, value) {
-    const ipc = getIpc();
-    if (ipc) return ipc.invoke('skin:fetch', { mode, value });
-    const url = mode === 'nick' ? 'https://mc-heads.net/skin/' + encodeURIComponent(value) : value;
-    try {
-      const r = await fetch(url);
-      if (!r.ok) return { ok: false, error: 'HTTP ' + r.status };
-      const ab = await r.arrayBuffer();
-      let bin = ''; const u = new Uint8Array(ab);
-      for (let i = 0; i < u.length; i++) bin += String.fromCharCode(u[i]);
-      const name = mode === 'nick' ? value : (url.split(/[?#]/)[0].split('/').pop() || 'skin').replace(/\.png$/i, '');
-      return { ok: true, data: btoa(bin), name };
-    } catch (e) { return { ok: false, error: e.message }; }
-  }
-
-  function showSkinFetchModal(mode) {
-    const nick = mode === 'nick';
-    showModal({
-      title: nick ? 'Скин по никнейму' : 'Скин по ссылке',
-      bodyHtml: `<div class="field"><label class="field-label">${nick ? 'Ник игрока (лицензия)' : 'Ссылка на PNG'}</label>
-        <input type="text" id="skin-fetch-val" ${nick ? 'maxlength="16" placeholder="Notch"' : 'placeholder="https://…/skin.png"'}></div>`,
-      okText: 'Добавить',
-      onOk: async (modal, api) => {
-        const input = modal.querySelector('#skin-fetch-val');
-        const value = input.value.trim();
-        if (!value) { input.focus(); return false; }
-        api.disable();
-        const res = await fetchSkinPng(mode, value);
-        api.enable();
-        if (!res || !res.ok) { toast('Ошибка: ' + ((res && res.error) || 'не удалось скачать')); return false; }
-        try {
-          const { entry, width, height } = await SkinStore.addFromBase64(res.data, res.name);
-          const ok = (width === 64 && (height === 64 || height === 32));
-          SkinStore.setActive(entry.file); refreshSkinGrid();
-          toast(ok ? `Скин «${entry.name}» сохранён` : `Скин сохранён (размер ${width}×${height}, ожидается 64×64)`);
-        } catch (e) { toast('Ошибка: ' + e.message); return false; }
-        return true;
-      }
-    });
-    setTimeout(() => {
-      const i = document.querySelector('#skin-fetch-val');
-      if (!i) return;
-      i.focus();
-      i.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.querySelector('#app-modal .modal-ok').click(); });
-    }, 30);
-  }
-  function skinCardHtml(s, kind) {
-    const pin = s.pinned ? `<span class="skin-card-pin" title="Закреплено"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2 7h7l-5.5 4.5L17 21l-5-3-5 3 1.5-7.5L3 9h7z"/></svg></span>` : '';
-    return `
-      <div class="skin-card ${s.active ? 'active' : ''} ${kind === 'skin' && s.model === 'slim' ? 'slim' : ''}" data-${kind}="${escapeHtml(s.file)}" data-url="${escapeHtml(s.url)}">
-        ${pin}<button class="skin-card-more" data-more title="Ещё">${I.dots}</button>${kind === 'skin' ? '<span class="skin-card-slim" title="Модель Slim (Alex)">Slim</span>' : ''}
-        <img src="${escapeHtml(s.url)}" alt=""><div class="skin-card-name">${escapeHtml(s.name)}</div></div>`;
-  }
-  function bindSkinCardMenus(grid, kind) {
-    grid.querySelectorAll(`.skin-card[data-${kind}] [data-more]`).forEach(btn =>
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const r = btn.getBoundingClientRect();
-        showSkinMenu(kind, btn.closest('.skin-card').dataset[kind], r.right, r.bottom + 4);
-      }));
-  }
-  let _skinMenuCtx = null, _skinMenuBound = false;
-  function showSkinMenu(kind, file, x, y) {
-    const menu = document.getElementById('skin-menu');
-    const store = kind === 'cape' ? window.CapeStore : window.SkinStore;
-    const item = store && store.list().find(s => s.file === file);
-    if (!menu || !item) return;
-    hideInstMenu();
-    _skinMenuCtx = { kind, item };
-    menu.querySelector('[data-spin-label]').textContent = item.pinned ? 'Открепить' : 'Закрепить';
-    menu.classList.remove('hidden');
-    menu.style.visibility = 'hidden';
-    menu.style.left = '0px'; menu.style.top = '0px';
-    const w = menu.offsetWidth, h = menu.offsetHeight;
-    menu.style.left = Math.min(window.innerWidth - w - 8, Math.max(8, x - w)) + 'px';
-    menu.style.top = Math.min(window.innerHeight - h - 8, y) + 'px';
-    menu.style.visibility = '';
-    if (_skinMenuBound) return;
-    _skinMenuBound = true;
-    menu.querySelectorAll('[data-sact]').forEach(btn => btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const ctx = _skinMenuCtx;
-      hideSkinMenu();
-      if (ctx) skinMenuAction(btn.dataset.sact, ctx.kind, ctx.item);
-    }));
-    document.addEventListener('click', hideSkinMenu);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideSkinMenu(); });
-    window.addEventListener('resize', hideSkinMenu);
-    window.addEventListener('scroll', hideSkinMenu, true);
-  }
-  function hideSkinMenu() {
-    const menu = document.getElementById('skin-menu');
-    if (menu) menu.classList.add('hidden');
-    _skinMenuCtx = null;
-  }
-  async function skinMenuAction(act, kind, item) {
-    const store = kind === 'cape' ? CapeStore : SkinStore;
-    const what = kind === 'cape' ? 'плащ' : 'скин';
-    const refresh = () => kind === 'cape' ? refreshCapeGrid() : refreshSkinGrid();
-    if (act === 'pin') {
-      const on = store.togglePin(item.file);
-      refresh();
-      toast(on ? `Закреплено: ${item.name}` : `Откреплено: ${item.name}`);
-    } else if (act === 'delete') {
-      if (!await confirmDialog({ title: kind === 'cape' ? 'Удалить плащ' : 'Удалить скин', message: `Удалить ${what} «${item.name}»? Файл будет удалён с диска.`, okText: 'Удалить', danger: true })) return;
-      store.remove(item.file);
-      if (kind === 'skin' && !store.getActive()) { const first = store.list()[0]; if (first) store.setActive(first.file); }
-      refresh();
-      toast(`Удалено: ${item.name}`);
-    } else if (act === 'rename') {
-      showModal({
-        title: kind === 'cape' ? 'Переименовать плащ' : 'Переименовать скин',
-        bodyHtml: `<div class="field"><label class="field-label">Имя</label>
-          <input type="text" id="skin-rn-name" value="${escapeHtml(item.name)}" maxlength="48"></div>`,
-        okText: 'Сохранить',
-        onOk: (modal) => {
-          const name = modal.querySelector('#skin-rn-name').value.trim();
-          if (!name || name === item.name) return true;
-          try { store.rename(item.file, name); } catch (e) { toast('Ошибка: ' + e.message); return false; }
-          refresh();
-          toast('Переименовано: ' + name);
-          return true;
-        }
-      });
-      setTimeout(() => { const i = document.querySelector('#skin-rn-name'); if (i) { i.focus(); i.select(); } }, 30);
-    }
-  }
-
-  function refreshCapeGrid() {
-    const grid = document.getElementById('cape-grid');
-    if (!grid) return;
-    const capes = window.CapeStore ? CapeStore.list() : [];
-    const noneActive = !capes.some(c => c.active);
-    grid.innerHTML =
-      `<div class="skin-card cape-none ${noneActive ? 'active' : ''}" data-cape="none">${I.stop}<div class="skin-card-name" style="margin-top:8px">Без плаща</div></div>` +
-      capes.map(c => skinCardHtml(c, 'cape')).join('') + `
-      <div class="skin-card add-skin" id="cape-add-card">${I.plus}<div class="skin-card-name" style="margin-top:8px">Загрузить</div></div>`;
-
-    const active = capes.find(c => c.active);
-    currentCapeUrl = active ? active.url : null;
-    renderModel();
-
-    grid.querySelectorAll('.skin-card[data-cape]').forEach(card =>
-      card.addEventListener('click', () => {
-        const f = card.dataset.cape;
-        grid.querySelectorAll('.skin-card').forEach(c => c.classList.remove('active'));
-        card.classList.add('active');
-        if (f === 'none') { CapeStore.setActive(null); currentCapeUrl = null; }
-        else { CapeStore.setActive(f); currentCapeUrl = card.dataset.url; }
-        renderModel();
-      }));
-    grid.querySelector('#cape-add-card').addEventListener('click', () => document.getElementById('cape-file').click());
-    bindSkinCardMenus(grid, 'cape');
-  }
-
-  async function initSkins() {
-    const hint = document.getElementById('skin-folder-hint');
-    if (hint) hint.textContent = SkinStore.isReal ? 'Папка: ' + SkinStore.folder() : SkinStore.folder();
-    await SkinStore.ensureDefaultSkin();
-    bindSkinModelTabs();
-    refreshSkinGrid();
-    refreshCapeGrid();
-
-    const skinInput = document.getElementById('skin-file');
-    skinInput.addEventListener('change', async () => {
-      const file = skinInput.files[0]; skinInput.value = '';
-      if (!file) return;
-      try {
-        const { entry, width, height } = await SkinStore.addFromFile(file);
-        const ok = (width === 64 && (height === 64 || height === 32));
-        SkinStore.setActive(entry.file); refreshSkinGrid();
-        toast(ok ? `Скин «${entry.name}» сохранён` : `Скин сохранён (размер ${width}×${height}, ожидается 64×64)`);
-      } catch (e) { toast('Ошибка: ' + e.message); }
-    });
-    const capeInput = document.getElementById('cape-file');
-    capeInput.addEventListener('change', async () => {
-      const file = capeInput.files[0]; capeInput.value = '';
-      if (!file) return;
-      try {
-        const { entry, width, height } = await CapeStore.addFromFile(file);
-        const ok = (width === 64 && height === 32) || (width / height === 2);
-        CapeStore.setActive(entry.file); refreshCapeGrid();
-        toast(ok ? `Плащ «${entry.name}» сохранён` : `Плащ сохранён (размер ${width}×${height}, обычно 64×32)`);
-      } catch (e) { toast('Ошибка: ' + e.message); }
-    });
-
-    document.getElementById('skin-upload-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      const r = e.currentTarget.getBoundingClientRect();
-      showSkinAddMenu(r.left, r.bottom + 4);
-    });
-    document.getElementById('skin-apply-btn').addEventListener('click', () => {
-      const sel = document.querySelector('#skin-grid .skin-card.active[data-skin]');
-      if (!sel) { toast('Сначала выберите скин'); return; }
-      SkinStore.setActive(sel.dataset.skin); refreshSkinGrid(); toast('Скин применён');
     });
   }
 
@@ -2701,7 +2344,6 @@
   let currentView = null;
   function setView(name) {
     if (!views[name]) return;
-    if (currentView === 'skins' && name !== 'skins') disposeViewer();
     if (currentView === 'settings') {
       disposeBgEditor();
       if (_themeDraft) { _themeDraft = null; _themePickers = null; applyCurrentTheme(); }
@@ -2882,7 +2524,6 @@
       if (sc) HeroScenes.attach(sc, sc.dataset.scene);
     }
     if (currentView === 'servers') initServers();
-    if (currentView === 'skins') initSkins();
     if (currentView === 'library') initLibraryIcons();
     if (currentView === 'browse') bindBrowseEvents();
     if (currentView === 'news') initNewsView();
@@ -3245,7 +2886,7 @@
     library: { title: 'Библиотека', view: 'library', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2z"/><path d="M8 7h8"/></svg>' },
     servers: { title: 'Серверы', view: 'servers', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>' },
     sessions: { title: 'Активные сессии', view: 'sessions', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4z"/></svg>' },
-    skins: { title: 'Скины', view: 'skins', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="9" r="2"/></svg>' },
+    skins: { title: 'Гардероб', view: 'skins', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="9" r="2"/></svg>' },
     folder: { title: 'Папка Minecraft', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>' },
     plugins: { title: 'Плагины', view: 'plugins', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>' },
     settings: { title: 'Настройки', view: 'settings', locked: true, svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.6 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 112.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.6-1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3h.1a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.6 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9v.1a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.6 1z"/></svg>' }
@@ -4177,7 +3818,7 @@
 
   function skinUrlToSrc(url) {
     if (/^file:\/\/\//.test(url) && window.require) {
-      try { return 'data:image/png;base64,' + window.require('fs').readFileSync(url.replace(/^file:\/\/\//, '')).toString('base64'); } catch (e) {}
+      try { return 'data:image/png;base64,' + window.require('fs').readFileSync(window.require('url').fileURLToPath(url)).toString('base64'); } catch (e) {}
     }
     return url;
   }
@@ -7089,6 +6730,7 @@
   }
   function setProfiles(data) {
     accountState = data;
+    UiBus.emit('accounts:changed', {});
     const active = currentAccount();
     D.settings.username = D.profile.name = active.name;
     applyAccountStatus();
@@ -7728,7 +7370,7 @@
   window.MGL_Downloads = Downloads;
 
   window.MGL_UI = {
-    D, views, TITLES, RAIL_DEFS, I, bus: UiBus, content,
+    D, views, updateAvatars, currentAccount, TITLES, RAIL_DEFS, I, bus: UiBus, content,
     setView, get currentView() { return currentView; }, refresh: () => currentView && setView(currentView),
     toast, notify, showModal, appConfirm, confirmDialog, confirmRemoveContent, escapeHtml, saveSettings, getIpc, fmtBytes, copyText,
     renderRail, renderInstances, hideInstMenu, doLaunch, verLabel, Downloads,
