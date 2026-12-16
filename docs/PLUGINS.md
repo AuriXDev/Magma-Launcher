@@ -162,9 +162,9 @@ api.storage.delete('key');  api.storage.all();
 |---|---|---|
 | `app:ready` | `{}` | — плагины main загружены (до создания окна) |
 | `launch:before` | `ctx = { folder, username, memoryMax, javaPath, launch, cancel(reason) }` | **менять поля ctx** и **отменить запуск** `ctx.cancel('причина')`. Обработчик может быть `async` — запуск ждёт. |
-| `launch:after` | `{ folder, username }` | процесс игры запущен |
+| `launch:after` | `{ folder, instance, username }` | `folder` — папка версии, `instance` — ID сборки или `null` |
 | `game:log` | `{ folder, stream: 'stdout'\|'stderr', line }` | каждая строка лога игры (синхронно, не делайте тяжёлого) |
-| `game:exit` | `{ folder, code, signal, seconds, minutes, playtimeSeconds }` | игра закрылась |
+| `game:exit` | `{ folder, version, instance, code, signal, seconds, minutes, playtimeSeconds }` | игра закрылась, `version` — папка версии, `folder` — ключ процесса |
 | `app:quit` | `{}` | лаунчер выходит (только синхронный код) |
 
 `ctx.launch` в `launch:before`:
@@ -287,19 +287,30 @@ mgl.launcher.data                 // живые данные UI: instances[], se
 mgl.launcher.settings.get('username');
 mgl.launcher.settings.save({ username: 'Steve' });   // сохранить настройку лаунчера
 mgl.launcher.launch(folder, { username, quickPlay: { type: 'multiplayer', value: 'mc.hypixel.net' } });
-mgl.launcher.setView('home');     // home, news, mycontent, browse, library, servers, sessions, skins, settings, plugins
+mgl.launcher.setView('home');     // home, news, mycontent, browse, library, packs, servers, sessions, skins, settings, plugins
 mgl.launcher.currentView;
 await mgl.launcher.reloadData();  // перечитать сборки/настройки
 mgl.launcher.downloads            // трекер фоновых загрузок: start(id, kind, title), update(id, {progress, status}), finish(id, {ok, error})
 mgl.launcher.ipc                  // ipcRenderer — любые встроенные IPC лаунчера
-mgl.launcher.verLabel(folder)     // имя папки версии без префикса [1.20.1]
+mgl.launcher.verLabel(folder)     // версия без префикса [1.20.1] или название сборки по ключу inst:<id>
 ```
+
+### Discord и консоль игры
+
+Rich Presence встроен в главный процесс лаунчера и работает даже при отключённых плагинах. Пользователь управляет им в **Настройки → Discord → Статус в Discord**. Если плагин тоже публикует активность, укажите в его описании, как отключить встроенную интеграцию. Не меняйте выбор пользователя при активации плагина.
+
+| Как прочитать настройку | Что означает |
+|---|---|
+| `mgl.launcher.settings.get('discordPresence') !== false` | Показ активности разрешён. Это значение не подтверждает подключение к Discord. |
+| `mgl.launcher.settings.get('launchOptions')?.minimizeGameLog === true` | При запуске игры панель лога свёрнута. События `game:log` продолжают поступать. |
+
+Для быстрого входа передавайте адрес в `quickPlay.value`, а отображаемое название сервера — в `quickPlay.name`. Это название может появиться в профиле Discord.
 
 ### События — `mgl.on(event, handler)`
 | Событие | Данные |
 |---|---|
-| `game:launched` | `{ folder }` |
-| `game:exit` | `{ folder, code, seconds, playtimeSeconds }` |
+| `game:launched` | `{ folder, version, instance }` |
+| `game:exit` | `{ folder, code, signal, seconds, minutes, playtimeSeconds }` |
 | `game:log` | `{ folder, stream, line }` |
 | `game:error` | строка ошибки запуска |
 | `launch:progress` | `{ progress, status }` |
@@ -309,6 +320,8 @@ mgl.launcher.verLabel(folder)     // имя папки версии без пр�
 | `instmenu:open` | `{ inst, menu }` |
 | `rail:render` | `{ el }` |
 | любое другое имя | свои события renderer-плагинов: `mgl.emit(name, data)` |
+
+В событиях окна `folder` обозначает процесс. Для обычного запуска это папка версии, для сборки — `inst:<id>`. У двух сборок с одной версией Minecraft ключи разные. Первые строки `game:log` могут прийти раньше `game:launched`.
 
 ### Полный доступ
 `mgl.internals` — внутренний объект UI (`views`, `TITLES`, `setView`, `showModal`, `D` и т.д.). Менять встроенные
@@ -334,13 +347,22 @@ mgl.launcher.verLabel(folder)     // имя папки версии без пр�
 
 ## 9. Примеры
 
-### 9.1. Discord-подобный «статус игры» в шапке (только renderer)
+### 9.1. Кнопка активных сессий в шапке (только renderer)
+
+Кнопка показывает запущенные игры в окне лаунчера. Пример работает локально и ничего не отправляет в Discord.
+
 ```js
 module.exports = {
   activate(mgl) {
-    let started = 0;
-    const btn = mgl.ui.addTopbarButton({ title: 'Не в игре', icon: mgl.ui.icons.clock, onClick: () => mgl.ui.toast(btn.title) });
-    mgl.on('game:launched', () => { started = Date.now(); });
+    mgl.ui.addTopbarButton({
+      title: 'Активные сессии',
+      icon: mgl.ui.icons.clock,
+      onClick() {
+        const sessions = mgl.launcher.data.sessions || [];
+        if (!sessions.length) return mgl.ui.toast('Нет активных сессий');
+        mgl.launcher.setView('sessions');
+      }
+    });
     mgl.on('game:exit', (d) => mgl.ui.notify('Сессия окончена', `Сыграно ${Math.round(d.seconds / 60)} мин`));
   }
 };

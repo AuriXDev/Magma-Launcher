@@ -34,6 +34,7 @@ class LauncherSettings {
       plugins: {},          // id -> { enabled, disabledReason, disabledAt, crashLog }
       pluginsAutoDisabled: null, // { reason, ts, log } - система отключилась сама после сбоя
       language: 'auto',     // язык интерфейса: auto (по системе) | ru | en
+      discordPresence: true,
       windowOnLaunch: 'keep', // что делать с окном лаунчера, когда игра запущена: keep | minimize | tray
       crashReports: true,   // сохранять локальные отчёты о сбоях (%APPDATA%/magma-launcher/crash-reports)
       crashSeenTs: 0,       // время последнего просмотренного отчёта (бейдж «новые отчёты»)

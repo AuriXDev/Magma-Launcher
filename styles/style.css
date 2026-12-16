@@ -1222,6 +1222,100 @@ body.font-mc .lo-textarea, body.font-mc .server-console, body.font-mc .game-log-
 }
 :root[data-palette="vice"] .sidebar .profile-name{ color: var(--text); }
 
+/* ---------- Cutecore ---------- */
+:root[data-palette="cutecore"] body .sidebar{
+  background: url('../assets/images/cutecore-cats.png') center top / 100% auto no-repeat,
+    linear-gradient(155deg, #F9C3DF, #EDA5CD 58%, #F8C7DF) !important;
+}
+:root[data-palette="cutecore"] .sidebar :is(.search, .profile-card){
+  background: #FFF4F9;
+}
+:root[data-palette="cutecore"] .sidebar :is(.nav-link, .nav-label, .sidebar-empty){
+  width: fit-content;
+  max-width: 100%;
+  background: rgba(255,244,249,.90);
+  border-radius: 8px;
+}
+:root[data-palette="cutecore"] .sidebar .nav-link{
+  min-width: 106px;
+  margin-bottom: 3px;
+}
+:root[data-palette="cutecore"] .sidebar .nav-link:hover{ background: #FFF8FC; }
+:root[data-palette="cutecore"] .sidebar .nav-link.active{
+  background: #9E3868;
+  color: #FFF8FC;
+}
+:root[data-palette="cutecore"] .sidebar .nav-label{ color: var(--text-dim); }
+:root[data-palette="cutecore"] .sidebar .profile-name{ color: var(--text); }
+:root[data-palette="cutecore"] .sidebar-quick-start > .nav-label{
+  padding: 0 0 0 2px;
+  margin-bottom: 8px;
+  background: transparent;
+  font-weight: 700;
+}
+:root[data-palette="cutecore"] .sidebar-quick-start .sidebar-empty{
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--text-dim);
+}
+:root[data-palette="cutecore"] .sidebar-quick-start .sidebar-empty-btn{
+  margin-top: 8px;
+  background: #FCE4EF;
+  border: 1px solid #E5AFCA;
+  color: var(--text);
+}
+:root[data-palette="cutecore"] .sidebar-quick-start .sidebar-empty-btn:hover{ background: #F7C9E0; }
+:root[data-palette="cutecore"] .hero{
+  background: linear-gradient(150deg, #FFF1F8 8%, #FAD1E5 56%, #F6B4D3);
+}
+:root[data-palette="cutecore"] .hero-anim-core{
+  background: radial-gradient(ellipse at 70% 40%, #FFFAFE 6%, transparent 58%);
+}
+:root[data-palette="cutecore"] .hero:not(.viz-mode,.scene-mode,.game)::after{
+  background: radial-gradient(circle at 5px 5px, #DA88B4 3px, transparent 3.5px) left bottom / 11px 8px repeat-x;
+}
+:root[data-palette="cutecore"] :is(.hero-body > .hero-play, .launch-card > .launch-play, .empty.sm .btn[data-empty-act="new-session"]){
+  --cloud-fill: linear-gradient(180deg, #F8BDDA, #EDA0C7);
+  position: relative;
+  isolation: isolate;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 7px;
+  min-height: 43px;
+  padding: 8px 15px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: #431F34;
+  font-weight: 700;
+  white-space: nowrap;
+}
+:root[data-palette="cutecore"] .empty.sm .btn[data-empty-act="new-session"]{ padding-inline: 18px; }
+:root[data-palette="cutecore"] :is(.hero-body > .hero-play, .launch-card > .launch-play, .empty.sm .btn[data-empty-act="new-session"])::before{
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--cloud-fill);
+  mask: url('../assets/images/cutecore-cloud.svg') center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+:root[data-palette="cutecore"] :is(.hero-body > .hero-play, .launch-card > .launch-play, .empty.sm .btn[data-empty-act="new-session"])::after{
+  content: '';
+  flex: 0 0 27px;
+  height: 24px;
+  background: url('../assets/images/cutecore-kitten.svg') center / contain no-repeat;
+  pointer-events: none;
+}
+:root[data-palette="cutecore"] :is(.hero-body > .hero-play, .launch-card > .launch-play, .empty.sm .btn[data-empty-act="new-session"]):hover:not(:disabled){
+  --cloud-fill: linear-gradient(180deg, #FFD2E7, #F4ADD1);
+}
+:root[data-palette="cutecore"] :is(.hero-body > .hero-play, .launch-card > .launch-play, .empty.sm .btn[data-empty-act="new-session"]):focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 /* ---------- Выпадающие списки ---------- */
 .cs{ position:relative; display:block; width:100%; min-width:0; }
 .cs > select{ position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
@@ -2090,6 +2184,15 @@ body.glass-liquid :is(.btn.primary, .hero-play, .account-btn.primary){
 .pk-head-actions .btn.primary.sm, .pk-head-actions .btn-secondary{ padding: 7px 14px; font-size: 12.5px; line-height: 1.2; }
 /* ---- Сезонные эффекты (scripts/seasonal.js) ---- */
 #seasonal-fx{ position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 1500; }
+.newyear-tree, .newyear-gifts{ display:none; position:absolute; bottom:0; pointer-events:none; z-index:0; }
+body.season-newyear :is(.main, .sidebar){ position:relative; isolation:isolate; }
+body.season-newyear .main > :not(.newyear-tree),
+body.season-newyear .sidebar > :not(.newyear-gifts){ position:relative; z-index:1; }
+body.season-newyear .main{ --newyear-tree-width:clamp(150px, 15vw, 190px); }
+body.season-newyear .newyear-tree{ display:block; right:0; width:var(--newyear-tree-width); height:auto; opacity:.22; }
+body.season-newyear .sidebar{ padding:0; overflow:hidden; }
+body.season-newyear .sidebar .sidebar-scroll{ display:block; height:100%; overflow-y:auto; overflow-x:hidden; padding:20px 14px; }
+body.season-newyear .sidebar .newyear-gifts{ display:block; left:0; width:100%; height:auto; opacity:.2; }
 .season-list{ display:flex; flex-direction:column; gap:4px; margin-top:6px; }
 .season-row{ display:grid; grid-template-columns: 190px 110px 1fr auto; align-items:center; gap:10px;
   padding:6px 10px; border-radius:8px; border:1px solid transparent; font-size:13px; }

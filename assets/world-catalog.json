@@ -1,0 +1,194 @@
+[
+  {
+    "id": "skyblock",
+    "title": "Skyblock 2.1",
+    "description": "Оригинальная карта с островом, деревом и сундуком. Версии игры автором не указаны.",
+    "descriptionEn": "The original island, tree and chest. The author does not specify supported game versions.",
+    "author": "Noobcrew",
+    "source": "https://skyblock.net/downloads/",
+    "image": "assets/worlds/skyblock.jpg",
+    "releases": [
+      {
+        "mc": "",
+        "url": "https://api.skyblock.net/download/skyblock-2.1"
+      }
+    ]
+  },
+  {
+    "id": "oneblock",
+    "title": "OneBlock",
+    "description": "Выживание на одном бесконечном блоке.",
+    "descriptionEn": "Survive on one infinite block.",
+    "author": "IJAMinecraft",
+    "source": "https://ijaminecraft.com/map/oneblock/",
+    "image": "assets/worlds/oneblock.webp",
+    "releases": [
+      {
+        "mc": "26.1",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-26-1.zip"
+      },
+      {
+        "mc": "1.21.11",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-11.zip"
+      },
+      {
+        "mc": "1.21.10",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-10.zip"
+      },
+      {
+        "mc": "1.21.9",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-9.zip"
+      },
+      {
+        "mc": "1.21.8",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-8.zip"
+      },
+      {
+        "mc": "1.21.7",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-7.zip"
+      },
+      {
+        "mc": "1.21.6",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-6.zip"
+      },
+      {
+        "mc": "1.21.5",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-5.zip"
+      },
+      {
+        "mc": "1.21.4",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-4.zip"
+      },
+      {
+        "mc": "1.21.3",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-3.zip"
+      },
+      {
+        "mc": "1.21.2",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-2.zip"
+      },
+      {
+        "mc": "1.21.1",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-1.zip"
+      },
+      {
+        "mc": "1.21",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-21-0.zip"
+      },
+      {
+        "mc": "1.20.6",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-20-6.zip"
+      },
+      {
+        "mc": "1.20.5",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-20-5.zip"
+      },
+      {
+        "mc": "1.20.4",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-20-4.zip"
+      },
+      {
+        "mc": "1.20.3",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-20-3.zip"
+      },
+      {
+        "mc": "1.20.2",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-20-2.zip"
+      },
+      {
+        "mc": "1.20.1",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-20-1.zip"
+      },
+      {
+        "mc": "1.20",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-20-0.zip"
+      },
+      {
+        "mc": "1.16.4",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-16-4.zip"
+      },
+      {
+        "mc": "1.16.3",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-16-3.zip"
+      },
+      {
+        "mc": "1.16.2",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-16-2.zip"
+      },
+      {
+        "mc": "1.16.1",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-16-1.zip"
+      },
+      {
+        "mc": "1.15.2",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-15-2.zip"
+      },
+      {
+        "mc": "1.15.1",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-15-1.zip"
+      },
+      {
+        "mc": "1.15",
+        "url": "https://ijaminecraft.com/download/map/oneblock/OneBlock-by-IJAMinecraft-1-15-0.zip"
+      }
+    ]
+  },
+  {
+    "id": "noblock",
+    "title": "NoBlock",
+    "description": "Пустой мир и загадочное яйцо, создающее острова.",
+    "descriptionEn": "An empty world and a mysterious egg that summons islands.",
+    "author": "IJAMinecraft",
+    "source": "https://ijaminecraft.com/map/noblock/",
+    "image": "assets/worlds/noblock.webp",
+    "releases": [
+      {
+        "mc": "26.3",
+        "url": "https://ijaminecraft.com/download/map/noblock/NoBlock-by-IJAMinecraft-26-3.zip"
+      },
+      {
+        "mc": "26.2",
+        "url": "https://ijaminecraft.com/download/map/noblock/NoBlock-by-IJAMinecraft-26-2.zip"
+      },
+      {
+        "mc": "26.1",
+        "url": "https://ijaminecraft.com/download/map/noblock/NoBlock-by-IJAMinecraft-26-1.zip"
+      },
+      {
+        "mc": "1.21.11",
+        "url": "https://ijaminecraft.com/download/map/noblock/NoBlock-by-IJAMinecraft-1-21-11.zip"
+      },
+      {
+        "mc": "1.21.10",
+        "url": "https://ijaminecraft.com/download/map/noblock/NoBlock-by-IJAMinecraft-1-21-10.zip"
+      },
+      {
+        "mc": "1.21.8",
+        "url": "https://ijaminecraft.com/download/map/noblock/NoBlock-by-IJAMinecraft-1-21-8.zip"
+      },
+      {
+        "mc": "1.21.7",
+        "url": "https://ijaminecraft.com/download/map/noblock/NoBlock-by-IJAMinecraft-1-21-7.zip"
+      },
+      {
+        "mc": "1.21.1",
+        "url": "https://ijaminecraft.com/download/map/noblock/NoBlock-by-IJAMinecraft-1-21-1.zip"
+      }
+    ]
+  },
+  {
+    "id": "scary-blocks",
+    "title": "Scary Blocks",
+    "description": "Паркур и головоломки с элементами хоррора.",
+    "descriptionEn": "Parkour and puzzles with horror elements.",
+    "author": "IJAMinecraft",
+    "source": "https://ijaminecraft.com/map/scary-blocks/",
+    "image": "assets/worlds/scary-blocks.webp",
+    "releases": [
+      {
+        "mc": "1.8.7",
+        "url": "https://ijaminecraft.com/download/map/scary-blocks/scary-blocks.zip"
+      }
+    ]
+  }
+]

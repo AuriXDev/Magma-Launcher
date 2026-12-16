@@ -542,6 +542,95 @@
       override ('' = авто по дате, 'off', или id события), date ('YYYY-MM-DD' - симуляция даты),
       density (множитель 0.2..3). */
   let lastDate = new Date(), evId = null;
+  function ensureNewYearDecor() {
+    if (document.querySelector('.newyear-tree')) return;
+    const main = document.querySelector('.main'), sidebar = document.querySelector('.sidebar');
+    if (!main || !sidebar) return;
+    function makeCanvas(parent, name, width, height) {
+      const el = document.createElement('canvas');
+      el.className = name;
+      el.width = width * 2; el.height = height * 2;
+      el.setAttribute('aria-hidden', 'true');
+      parent.prepend(el);
+      const context = el.getContext('2d');
+      context.scale(2, 2);
+      return context;
+    }
+    const tree = makeCanvas(main, 'newyear-tree', 140, 208);
+    tree.translate(-20, 0);
+    tree.fillStyle = '#946849'; tree.fillRect(87, 42, 6, 166);
+    for (let tier = 3; tier >= 0; tier--) {
+      const top = 39 + tier * 33, width = 18 + tier * 13;
+      const edge = [[90, top]];
+      for (let step = 1; step <= 5; step++) {
+        edge.push([90 + width * (step - 1) / 5, top + step * 10]);
+        edge.push([90 + width * step / 5, top + step * 10]);
+      }
+      tree.beginPath();
+      [...edge, ...edge.slice().reverse().map(([x, y]) => [180 - x, y])]
+        .forEach(([x, y], index) => index ? tree.lineTo(x, y) : tree.moveTo(x, y));
+      tree.closePath();
+      tree.fillStyle = ['#73a666', '#508d62', '#37765b', '#285c4c'][tier];
+      tree.fill();
+      tree.fillStyle = '#c9e6d3'; tree.fillRect(90 - width, top + 50, width * .6, 4);
+    }
+    tree.beginPath();
+    [[90,23],[92,32],[99,35],[92,38],[90,47],[88,38],[81,35],[88,32]]
+      .forEach(([x,y], index) => index ? tree.lineTo(x,y) : tree.moveTo(x,y));
+    tree.closePath(); tree.fillStyle = '#ffe0a2'; tree.fill();
+    for (let light = 1; light <= 18; light++) {
+      const t = light / 19;
+      tree.beginPath(); tree.arc(90 + Math.sin(t * 30) * t * 49, 49 + t * 142, 1.8, 0, Math.PI * 2);
+      tree.shadowBlur = 6; tree.shadowColor = '#ffad57';
+      tree.fillStyle = light % 3 ? '#ffe5a0' : '#ff9676'; tree.fill();
+    }
+    const gifts = makeCanvas(sidebar, 'newyear-gifts', 248, 110);
+    function polygon(points, color) {
+      gifts.beginPath();
+      points.forEach(([x, y], index) => index ? gifts.lineTo(x, y) : gifts.moveTo(x, y));
+      gifts.closePath(); gifts.fillStyle = color; gifts.fill();
+    }
+    [[85, 40, 58, 64, '#4d947c', '#306252', '#7db19a'],
+      [29, 65, 53, 39, '#c66a5a', '#8e443c', '#df9580'],
+      [153, 72, 49, 32, '#638dae', '#3e5d7b', '#93b4c9']]
+      .forEach(([x, y, width, height, front, side, top], index) => {
+        const depth = 11;
+        const shading = gifts.createLinearGradient(x, y, x + width, y + height);
+        shading.addColorStop(0, top); shading.addColorStop(1, front);
+        gifts.fillStyle = shading; gifts.fillRect(x, y, width, height);
+        polygon([[x + width,y],[x + width + depth,y - 7],[x + width + depth,y + height - 7],[x + width,y + height]], side);
+        polygon([[x,y],[x + depth,y - 7],[x + width + depth,y - 7],[x + width,y]], top);
+        // Мелкий рисунок на упаковочной бумаге.
+        gifts.fillStyle = '#fff3d64d';
+        for (let row = y + 11; row < y + height - 4; row += 11) {
+          for (let col = x + 7; col < x + width - 3; col += 12) {
+            if (index === 1) gifts.fillRect(col, row, 3, 3);
+            else { gifts.beginPath(); gifts.arc(col, row, 1.3, 0, Math.PI * 2); gifts.fill(); }
+          }
+        }
+        const middle = x + width / 2;
+        gifts.fillStyle = '#edc77f'; gifts.fillRect(middle - 4, y, 8, height);
+        gifts.fillStyle = '#ffe6ad'; gifts.fillRect(middle - 3, y, 2, height);
+        polygon([[middle - 4,y],[middle + 7,y - 7],[middle + 15,y - 7],[middle + 4,y]], '#ffe6ad');
+        // Крышка и её тень отделяют верх коробки от основания.
+        gifts.fillStyle = '#00000025'; gifts.fillRect(x, y + 5, width, 2);
+        gifts.fillStyle = '#f7d99b'; gifts.fillRect(x, y + 2, width, 3);
+        gifts.strokeStyle = '#ffe6ad'; gifts.lineWidth = 3;
+        gifts.beginPath();
+        gifts.ellipse(middle - 6, y - 10, 9, 4, .55, 0, Math.PI * 2);
+        gifts.ellipse(middle + 8, y - 10, 9, 4, -.55, 0, Math.PI * 2);
+        gifts.stroke();
+        polygon([[middle,y - 5],[middle - 5,y + 12],[middle + 1,y + 8],[middle + 5,y + 13],[middle + 4,y - 5]], '#f7d99b');
+        gifts.fillStyle = '#fff0c4'; gifts.fillRect(middle - 2, y - 8, 6, 5);
+        // Бумажная бирка на правом подарке.
+        if (index === 2) {
+          gifts.strokeStyle = '#edc77f'; gifts.lineWidth = 1;
+          gifts.beginPath(); gifts.moveTo(middle + 4,y - 5); gifts.lineTo(middle + 13,y + 12); gifts.stroke();
+          polygon([[middle + 8,y + 10],[middle + 19,y + 13],[middle + 16,y + 25],[middle + 5,y + 22]], '#fff0ce');
+          gifts.fillStyle = side; gifts.fillRect(middle + 10, y + 16, 5, 1);
+        }
+      });
+  }
   function selectEvent(opts) {
     if (opts.override === 'off') return null;
     return EVENTS.find(e => e.id === opts.override) || detect(parseDate(opts.date));
@@ -551,6 +640,7 @@
     const date = parseDate(o.date) || new Date();
     const ev = selectEvent(o);
     document.body.classList.toggle('season-newyear', !!o.effects && !!ev && ev.id === 'newyear');
+    if (o.effects && ev && ev.id === 'newyear') ensureNewYearDecor();
     if (!ev || ev.splash) { stop(); evId = null; return ev; }
     const sc = SCENES[ev.id];
     lastDate = date;

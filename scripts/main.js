@@ -11,9 +11,16 @@ const LauncherSettings = require('./settings');
 const PluginHost = require('./plugin-host');
 const CrashReporter = require('./crash-reporter');
 const i18n = require('./i18n');
+const DiscordPresence = require('./discord-presence');
 
 let mainWindow = null;
 const settings = new LauncherSettings();
+const discord = new DiscordPresence((address, dir) =>
+  parseServersDat(dir).find(s => normIp(s.ip) === address)?.name);
+function syncDiscord() { discord.enable(settings.get('discordPresence') !== false); }
+ipcMain.on('discord:view', (event, view, type) => {
+  if (event.sender === mainWindow?.webContents) discord.navigate(view, type);
+});
 
 // Язык интерфейса главного процесса (трей, системные диалоги, уведомления): settings.language = auto | ru | en
 const applyLanguage = () => i18n.use(settings.get('language'), app.getLocale());
@@ -139,9 +146,9 @@ function fixVersionNames() {
   return { renamed: map, skipped };
 }
 
-function parseServersDat() {
+function parseServersDat(dir = minecraftDir()) {
   try {
-    const file = path.join(minecraftDir(), 'servers.dat');
+    const file = path.join(dir, 'servers.dat');
     if (!fs.existsSync(file)) return [];
     let buf = fs.readFileSync(file);
     if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf);
@@ -1698,6 +1705,7 @@ function versionDirMatcher(mc) {
 
 ipcMain.handle('mc:installVersion', async (e, id) => {
   const before = versionDirNames();
+  const finish = discord.installing(id);
   try {
     await manager.runCancellable('mc:' + id, () =>
       manager.installVanilla(id, (progress, status) => sendRenderer('mc:installProgress', { id, progress, status })));
@@ -1707,7 +1715,7 @@ ipcMain.handle('mc:installVersion', async (e, id) => {
     if (cancelled) removeNewVersionDirs(before, d => d === id);
     sendRenderer('mc:installProgress', { id, progress: 0, status: 'Ошибка: ' + err.message });
     return { ok: false, error: err.message, cancelled };
-  }
+  } finally { finish(); }
 });
 ipcMain.handle('mc:getModloaders', (e, v) => manager.getAvailableModLoaders(v));
 
@@ -1989,6 +1997,7 @@ ipcMain.handle('ml:getLoaderVersions', async (e, { loader, mcVersion }) => {
 ipcMain.handle('ml:install', async (e, { loader, mcVersion, loaderVersion }) => {
   const send = (progress, status) => sendRenderer('ml:installProgress', { loader, mcVersion, progress, status });
   const beforeDirs = versionDirNames();
+  const finish = discord.installing(mcVersion, loader);
   try {
     return await manager.runCancellable(`ml:${loader}:${mcVersion}`, () => mlInstall(loader, mcVersion, loaderVersion, send));
   } catch (err) {
@@ -1998,7 +2007,7 @@ ipcMain.handle('ml:install', async (e, { loader, mcVersion, loaderVersion }) => 
     if (err && err.code === 'JAVA_MISSING') sendRenderer('java:missing', { major: err.major, loader });
     send(0, 'Ошибка: ' + err.message);
     return { ok: false, error: err.message, cancelled };
-  }
+  } finally { finish(); }
 });
 async function mlInstall(loader, mcVersion, loaderVersion, send) {
   {
@@ -2043,7 +2052,7 @@ ipcMain.handle('java:ensure', async (e, major) => {
 
 ipcMain.handle('java:scan', () => {
   try {
-    const all = manager.scanSystemJavas();
+    const all = manager.scanAvailableJavas(settings.get('javaPath'));
     const list = all.map(j => ({ path: j.javaw, home: j.home, major: j.major, vendor: j.vendor }));
     const pick = {};
     [8, 17, 21, 25].forEach(m => { pick[m] = manager.findSystemJava(m, all); });
@@ -2112,6 +2121,8 @@ ipcMain.handle('settings:reset', () => {
   const keep = { userId: settings.get('userId'), minecraftDir: settings.get('minecraftDir'), customServers: settings.get('customServers'), managedServers: settings.get('managedServers'), pluginsEnabled: settings.get('pluginsEnabled'), plugins: settings.get('plugins') };
   settings.data = { ...settings.defaults, ...keep };
   settings.save();
+  applyLanguage();
+  syncDiscord();
   return settings.getAll();
 });
 ipcMain.handle('settings:export', async () => {
@@ -2139,6 +2150,8 @@ ipcMain.handle('settings:import', async () => {
     });
     settings.update(clean);
     settings.save();
+    applyLanguage();
+    syncDiscord();
     return { ok: true, settings: settings.getAll(), count: Object.keys(clean).length };
   } catch (err) { return { ok: false, error: err.message }; }
 });
@@ -2146,6 +2159,7 @@ ipcMain.handle('settings:get', () => settings.getAll());
 ipcMain.handle('settings:save', (e, patch) => {
   settings.update(patch || {}); settings.save();
   if (patch && 'language' in patch) { applyLanguage(); updateTray(); }
+  if (patch && ('discordPresence' in patch || 'language' in patch)) syncDiscord();
   return settings.getAll();
 });
 
@@ -2250,6 +2264,7 @@ ipcMain.handle('mc:launch', async (e, args) => {
   const key = inst ? 'inst:' + inst.id : folder;
   const gameDir = inst ? instances.dirOf(inst.id) : null;
   try {
+    const profile = inst && inst.loader && inst.mc ? inst : instanceInfo(folder);
     send(5, 'Поиск Java…');
     const major = manager.javaMajorFor(folder);
     const perInst = (inst && inst.javaPath) || (settings.get('instanceJava') || {})[folder];
@@ -2269,8 +2284,7 @@ ipcMain.handle('mc:launch', async (e, args) => {
     if (settings.get('useMglSc')) {
       send(10, 'MGL S&C…');
       try {
-        const info = inst && inst.loader && inst.mc ? inst : instanceInfo(folder);
-        const r = mglApplyForLaunch(info, gameDir);
+        const r = mglApplyForLaunch(profile, gameDir);
         if (!r.ok) {
           sendRenderer('mc:notice', { level: 'error', text: r.message });
           sendRenderer('mc:log', { folder: key, stream: 'stderr', line: '[MGL S&C] ' + r.message });
@@ -2311,8 +2325,21 @@ ipcMain.handle('mc:launch', async (e, args) => {
       gameDir: gameDir || undefined, key,
       onAssetsProgress: (d) => sendRenderer('assets:progress', d),
       onProgress: send,
-      onLog: (entry) => { crashReporter.gameLine(key, entry); sendRenderer('mc:log', entry); plugins.emitSync('game:log', entry); },
+      onSpawn: startedAt => {
+        discord.start(key, {
+          mc: profile.mc || folder, loader: profile.loader, name: inst?.name,
+          quickPlay: ctx.launch?.quickPlay, startedAt, gameDir: ctx.gameDir
+        });
+        sendRenderer('mc:spawn', { folder: key });
+      },
+      onLog: (entry) => {
+        discord.log(key, entry.line);
+        crashReporter.gameLine(key, entry);
+        sendRenderer('mc:log', entry);
+        plugins.emitSync('game:log', entry);
+      },
       onExit: (info) => {
+        discord.exit(key);
         try { reportGameExit(key, folder, gameDir, info); } catch (e) { console.warn('[MGL2] reportGameExit', e.message); }
         const addSec = info.seconds || 0;
         const prevSec = settings.get('playtimeSeconds') || 0;
@@ -2527,6 +2554,7 @@ app.whenReady().then(() => {
   // Нужен Windows для системных уведомлений (совпадает с build.appId → ярлык NSIS)
   if (process.platform === 'win32') app.setAppUserModelId('com.magmalauncher.mgl2');
   applyLanguage();
+  syncDiscord();
   plugins.boot();
   createWindow();
   crashReporter.note(`Лаунчер ${app.getVersion()} запущен`);
@@ -2534,7 +2562,7 @@ app.whenReady().then(() => {
   setTimeout(() => { mglUpdateFromRepo().then(r => { if (r && r.ok && r.updated.length) { console.log('[MGL2] MGL S&C обновлён:', r.updated.join(', ')); sendRenderer('mglsc:updated', r); } }); }, 5000);
   setTimeout(() => { try { rotateGameLogs(); } catch (e) { console.warn('[MGL2] rotateGameLogs', e.message); } }, 8000);
 });
-app.on('will-quit', () => { plugins.emitSync('app:quit', {}); plugins.unloadAll(); plugins.clearLock(); });
+app.on('will-quit', () => { discord.enable(false); plugins.emitSync('app:quit', {}); plugins.unloadAll(); plugins.clearLock(); });
 
 // ---------- отчёты о сбоях (scripts/crash-reporter.js) ----------
 ipcMain.on('crash:renderer', (e, d) => {

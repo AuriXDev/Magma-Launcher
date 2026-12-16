@@ -53,13 +53,14 @@
     { id: 'ocean', name: 'Океан', mode: 'dark', bg: '#0A0F1B', accent: '#4D80FF' },
     { id: 'aqua', name: 'Бирюза', mode: 'dark', bg: '#071312', accent: '#00E0E0' },
     { id: 'sunset', name: 'Закат', mode: 'dark', bg: '#16100C', accent: '#FFB07C' },
-    { id: 'gold', name: 'Золото', mode: 'dark', bg: '#12100A', accent: '#F2B634' },
+    // Сохраняем id для пользователей, у которых уже было выбрано «Золото».
+    { id: 'gold', name: 'Уголь', mode: 'dark', bg: '#000000', accent: '#8B8B8B' },
     { id: 'mgl-light', name: 'MGL', mode: 'light', bg: '#EEF4F7', accent: '#1C7DA6', grad: LOGO_GRAD },
     { id: 'vice-neon-light', name: 'Vice city', mode: 'light', bg: '#FFF5F6', accent: '#A52B79', grad: VICE_GRAD, palette: 'vice' },
     { id: 'lavender', name: 'Лаванда', mode: 'light', bg: '#F7F4FC', accent: '#7F00FF' },
     { id: 'lilac', name: 'Сирень', mode: 'light', bg: '#F3EDFF', accent: '#6500C1' },
     { id: 'mint', name: 'Мята', mode: 'light', bg: '#EEF6F4', accent: '#008080' },
-    { id: 'sky', name: 'Небо', mode: 'light', bg: '#F0F4FC', accent: '#3A6BE8' },
+    { id: 'sky', name: 'Cutecore', mode: 'light', bg: '#FFF2F7', accent: '#9E3868', grad: 'linear-gradient(145deg, #FFF2F7, #F5ACD1 62%, #E976AD)', palette: 'cutecore' },
     { id: 'rose', name: 'Роза', mode: 'light', bg: '#FCF2F6', accent: '#BF15AE' },
     { id: 'vanilla', name: 'Ваниль', mode: 'light', bg: '#FFF8E6', accent: '#8645C7' },
     { id: 'meadow', name: 'Луг', mode: 'light', bg: '#F2F6F1', accent: '#2F8F55' },
@@ -112,6 +113,11 @@
       '--accent-dim': '#8B2068', '--accent-hover': '#862264', '--on-accent': '#FFFFFF',
       '--vice-action': 'linear-gradient(110deg, #6639AF, #A52B79 55%, #B4404C)',
       '--vice-action-hover': 'linear-gradient(110deg, #543094, #8B2068 55%, #9C303C)'
+    });
+    if (t.palette === 'cutecore') Object.assign(v, {
+      '--panel': '#FFFAFC', '--panel-raised': '#FCE4EF', '--border': '#EBC2D6',
+      '--border-hover': '#C983A7', '--rail-bg': '#FBE2ED', '--hero-bg': '#FBD5E7',
+      '--text': '#431F34', '--text-dim': '#70445C', '--text-faint': '#7E4B66'
     });
     const rgb = (hex) => hexToRgb(hex).join(',');
     v['--accent-rgb'] = rgb(v['--accent']);

@@ -51,6 +51,7 @@ class CrashReporter {
 
   // kind: main | rejection | renderer | renderer-gone | unresponsive | child-gone | game | ...
   // data: { error, title, details, gameTail, gameCrashFile }
+  // коч голдааааааааааааааа
   report(kind, data = {}) {
     const ctx = this.context() || {};
     if (ctx.enabled === false) return null;

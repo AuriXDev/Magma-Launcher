@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 248 720">
+  <defs>
+    <path id="heart" d="M0 5C-8-4-15 6 0 16 15 6 8-4 0 5Z"/>
+    <g id="paw">
+      <path d="M-11 8c0-3 3-4 5-7 3-5 9-5 12 0 2 3 6 4 6 7 0 6-7 4-11 3-4 1-12 3-12-3Z"/>
+      <ellipse cx="-13" cy="-4" rx="3" ry="4" transform="rotate(-20 -13 -4)"/>
+      <ellipse cx="-5" cy="-9" rx="3" ry="4"/>
+      <ellipse cx="5" cy="-9" rx="3" ry="4"/>
+      <ellipse cx="13" cy="-4" rx="3" ry="4" transform="rotate(20 13 -4)"/>
+    </g>
+  </defs>
+  <g fill="none" stroke="#A04F78" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".55">
+    <use href="#paw" transform="translate(48 150) rotate(-17) scale(1.16)"/>
+    <use href="#heart" transform="translate(47 235) rotate(-14) scale(.8)"/>
+    <use href="#paw" transform="translate(196 380) rotate(17)"/>
+    <use href="#paw" transform="translate(130 472) rotate(-22) scale(1.2)"/>
+    <use href="#heart" transform="translate(65 659) rotate(12)"/>
+    <use href="#heart" transform="translate(25 508) rotate(-24) scale(.65)"/>
+    <path d="M90 204v14m-7-7h14m-44 172v10m-5-5h10m148-163v10m-5-5h10m-109 405v12m-6-6h12"/>
+  </g>
+  <g stroke="#684453" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <!-- A cocoa kitten peers in from the right. -->
+    <g transform="translate(0 34)">
+      <path fill="#84606C" d="M243 91c26 17 26 138 2 177-12-9-17-24-17-41-9-24-6-54 15-136Z"/>
+      <path fill="#84606C" d="M125 54q1-12 11-7l37 21q38-19 73-16l19-32 19 75q2 64-43 83-47 19-87-24-34-36-29-100Z"/>
+      <path fill="#F1B3C9" stroke="none" d="m135 61 24 17-21 17q-5-19-3-34Z"/>
+    </g>
+
+    <!-- A small cream kitten stretches upward. -->
+    <g transform="translate(23 10)">
+      <path fill="#FFF8F5" d="M124 375c26 13 27 50 0 69-22 16-58 16-73-1-8-9 0-17 10-13 20 9 44 2 56-13 8-11 9-24 0-32Z"/>
+      <path fill="#FFF8F5" d="M124 281c-28 1-34 25-43 52-5 15-10 26-21 31-13 1-16 10-6 14 12 4 24 0 31-5-3 12 3 20 14 22 17 3 27-15 32-35 9-28 23-58-7-79Z"/>
+      <path fill="#FFF8F5" d="M119 302c-2-9-13-14-23-8-8 5-14 3-14-3 0-12 22-18 33-15"/>
+      <path fill="none" d="M129 329q-13 12-9 18 5 6 15-6"/>
+      <g transform="translate(8 12)">
+        <path fill="#FFF8F5" d="M106 252q1-13 11-29 6-8 12 10l15-3q11-20 17-13 6 8 7 31 11 23-8 35-20 12-43 0-18-10-11-31Z"/>
+        <path fill="#F6BED3" stroke="none" d="m114 247 7-16 5 12Zm33-8 11-15 3 18Z"/>
+        <path fill="none" d="M132 273q5 4 9-1m8-1q4 3 8-1"/>
+        <path fill="#EAA5C3" stroke="none" d="M119 274q-9-4-10 1 4 5 11 3m39-4q7-4 9 0-1 5-9 4"/>
+      </g>
+    </g>
+
+    <!-- The lower kitten faces away, with a curled tail. -->
+    <path fill="#785762" d="M202 684c-29 15-54-4-63-41-7-29-22-49-42-43-20 6-25 34-7 48 10 8 4 18-7 17-28-3-42-42-27-69 17-30 51-32 74-11 19 17 24 43 31 59 7 16 19 23 38 14Z"/>
+    <path fill="#785762" d="M248 390q-12-20-20-15-6 13-7 29-19 9-22 34-4 25 14 44-50 67-46 139 2 58 47 67 18 4 44-8l20-61 8-206-14-32Z"/>
+    <path fill="none" stroke="#A57A8C" d="M216 498q-22 19-31 50m4 96q3 19 19 26m-126-73q11-10 26-4"/>
+  </g>
+</svg>

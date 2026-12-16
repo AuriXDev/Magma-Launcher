@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
-const { spawn, execSync, execFile, execFileSync } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const zipExtract = require('./zip-extract');
 const { AsyncLocalStorage } = require('async_hooks');
 
@@ -445,6 +445,7 @@ class MinecraftManager {
         });
         const startedAt = Date.now();
         this.processes.set(key, { child, startedAt, version: name, gameDir });
+        if (opts.onSpawn) child.once('spawn', () => opts.onSpawn(startedAt));
 
         const pipe = (stream, label) => {
           let buf = '';
@@ -514,47 +515,45 @@ class MinecraftManager {
   }
 
   findRuntimeJavas() {
-    const roots = [
-      path.join(this.minecraftDir, 'runtime'),
-      path.join(process.env.LOCALAPPDATA || '', 'Packages'), // на всякий
-    ].filter(Boolean);
-    const found = [];
+    // Проверяем только каталоги сред, без обхода lib и jmods каждые две секунды.
     const root = path.join(this.minecraftDir, 'runtime');
-    const walk = (dir, depth) => {
-      if (depth > 6 || !fs.existsSync(dir)) return;
-      let entries = [];
-      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
-      for (const e of entries) {
-        const full = path.join(dir, e.name);
-        if (e.isFile() && e.name.toLowerCase() === 'javaw.exe') found.push(full);
-        else if (e.isDirectory()) walk(full, depth + 1);
+    const found = [];
+    let entries;
+    try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return found; }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const canonical = this.javaRuntimePath(entry.name);
+      const dir = path.join(root, entry.name);
+      const bin = path.basename(canonical);
+      for (const file of [canonical, path.join(dir, this.javaOsKey(), 'bin', bin), path.join(dir, 'bin', bin)]) {
+        if (fs.existsSync(file)) found.push(file);
       }
-    };
-    walk(root, 0);
+    }
     return found;
   }
 
+  scanAvailableJavas(savedPath) {
+    const list = this.scanSystemJavas();
+    const seen = new Set(list.map(j => j.javaw.toLowerCase()));
+    const add = (file, vendor, rank) => {
+      if (!file || !/^javaw?(?:\.exe)?$/i.test(path.basename(file))) return;
+      const key = file.toLowerCase();
+      if (seen.has(key) || !fs.existsSync(file)) return;
+      const home = path.dirname(path.dirname(file));
+      const major = this.javaMajorOfHome(home);
+      if (!major) return;
+      seen.add(key);
+      list.push({ javaw: file, home, major, vendor, rank });
+    };
+    for (const file of this.findRuntimeJavas()) {
+      if (isAsciiPath(file)) add(file, 'Mojang', 4);
+    }
+    add(savedPath, 'Java', -1);
+    return list;
+  }
+
   resolveJava(name, savedPath) {
-    if (savedPath && fs.existsSync(savedPath)) return savedPath;
-    const major = this.javaMajorFor(name);
-    const sysJava = this.findSystemJava(major);
-    if (sysJava) return sysJava;
-    const runtimeJavas = this.findRuntimeJavas().filter(isAsciiPath);
-    const wantLegacy = major <= 8;
-    // предпочесть подходящий runtime
-    const pick = runtimeJavas.find(p => wantLegacy
-      ? /jre-legacy|java-runtime-alpha|-8|jdk8|jre1\.8/i.test(p)
-      : /java-runtime-(gamma|delta|beta)|-1[7-9]|jdk1[7-9]/i.test(p));
-    if (pick) return pick;
-    if (runtimeJavas.length) return runtimeJavas[0];
-    const sys = [
-      process.env.JAVA_HOME && path.join(process.env.JAVA_HOME, 'bin', 'javaw.exe'),
-      'C:/Program Files/Java/jre1.8.0_51/bin/javaw.exe'
-    ].filter(Boolean).find(p => p && fs.existsSync(p));
-    if (sys) return sys;
-    try { execSync('javaw -version', { stdio: 'ignore' }); return 'javaw'; } catch (e) {}
-    try { execSync('java -version', { stdio: 'ignore' }); return 'java'; } catch (e) {}
-    return null;
+    return this.resolveLaunchJava(name ? this.javaMajorFor(name) : 17, savedPath);
   }
 
   //   forge    - 1.1+
@@ -941,7 +940,7 @@ class MinecraftManager {
       if (m) { const p = m[1].split(/[._+-]/); return +(p[0] === '1' ? p[1] : p[0]) || 0; }
     } catch (e) {}
     const n = path.basename(home);
-    let m = n.match(/(?:jdk|jre)-?(\d+)/i) || n.match(/(?:^|[^\d])1\.(\d+)\./) || n.match(/^(\d+)(?:\.|$)/);
+    const m = n.match(/^(?:jdk|jre)-?1\.(\d+)\./i) || n.match(/(?:jdk|jre)-?(\d+)/i) || n.match(/(?:^|[^\d])1\.(\d+)\./) || n.match(/^(\d+)(?:\.|$)/);
     return m ? +m[1] : 0;
   }
 
@@ -1029,7 +1028,7 @@ class MinecraftManager {
   }
 
   findSystemJava(major, list) {
-    const ok = (list || this.scanSystemJavas()).filter(j => major <= 8 ? j.major === 8 : j.major >= major);
+    const ok = (list || this.scanAvailableJavas()).filter(j => major <= 8 ? j.major === 8 : j.major >= major);
     ok.sort((a, b) => ((a.major === major ? 0 : 1) - (b.major === major ? 0 : 1)) || (a.rank - b.rank) || (a.major - b.major));
     return ok.length ? ok[0].javaw : null;
   }

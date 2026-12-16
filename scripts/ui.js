@@ -52,7 +52,7 @@
 
   const NEWS_URL = 'https://gist.githubusercontent.com/AuriXDev/664e23438029adb3993d89fa2213dbfe/raw/data.json';
   const NEWS_REFRESH_MS = 20 * 60 * 1000;
-  const LAUNCHER_VERSION = '2.0.5';
+  const LAUNCHER_VERSION = '2.0.6';
   let _newsItems = [];
   let _newsLoaded = false;
   let _remoteMeta = { latestVersion: null, updateRepo: null };
@@ -1049,6 +1049,10 @@
             <div class="switch ${s.useMglSc ? 'on' : ''}" id="mglsc-switch"></div></div>
         </div>
         <div class="settings-card">
+          <h3>Discord</h3>
+          ${notifPrefToggle('discordPresence', 'Статус в Discord', 'Показывать раздел лаунчера, версию игры, сборку и название или домен сервера.', s)}
+        </div>
+        <div class="settings-card">
           <h3>Java и память</h3>
           <div class="field"><label class="field-label">Путь к Java</label>
             <div class="field-row">
@@ -1063,7 +1067,7 @@
               <button type="button" class="btn-secondary" data-java-install="21">Java 21</button>
               <button type="button" class="btn-secondary" data-java-install="25">Java 25</button>
             </div>
-            <div class="field-hint">Лаунчер скачает официальный установщик и откроет его. Путь по умолчанию - <code class="path">C:\Program Files\Eclipse Adoptium\</code>; именно оттуда Java подбирается в первую очередь.</div>
+            <div class="field-hint">Лаунчер ищет Java в системе и в папке Minecraft. Если нужная версия уже найдена, устанавливать Temurin не нужно.</div>
             <div class="java-found" id="java-found"></div>
           </div>
           <div class="field"><label class="field-label">Выделенная память</label>
@@ -2706,6 +2710,14 @@
     if (currentView) UiBus.emit('view:leave', { name: currentView, next: name });
     currentView = name;
     content.innerHTML = views[name]();
+    const ipc = getIpc();
+    if (ipc) {
+      const packTab = name === 'packs' && content.querySelector('[data-pk-tab].active')?.dataset.pkTab;
+      const catalog = packTab === 'modpacks' || packTab === 'mods';
+      const type = name === 'browse' ? browseState.projectType : name === 'mycontent' ? _myContentType
+        : packTab === 'modpacks' ? 'modpack' : packTab === 'mods' ? 'mod' : null;
+      ipc.send('discord:view', catalog ? 'browse' : name, type);
+    }
     content.scrollTop = 0;
     document.querySelectorAll('.rail-item[data-view]').forEach(el => el.classList.toggle('active', el.dataset.view === name));
     document.querySelectorAll('.nav-link[data-view]').forEach(el => el.classList.toggle('active', el.dataset.view === name));
@@ -6064,7 +6076,11 @@
     if (!box.isConnected) return;
     const row = (m) => {
       const p = r.pick && r.pick[m];
-      return `<div class="jf-row ${p ? 'ok' : 'no'}"><b>Java ${m}</b><span>${p ? escapeHtml(p) : 'не найдена - нажмите кнопку выше'}</span></div>`;
+      const java = p && r.list.find(j => j.path === p);
+      const source = java && (java.major === m ? java.vendor : 'замена — Java ' + java.major + ' · ' + java.vendor);
+      const label = java ? source + ' · ' + (java.vendor === 'Mojang' ? java.home.split(/[\\/]/).pop() : p)
+        : r.ok ? 'не найдена - нажмите кнопку выше' : 'Не удалось проверить Java';
+      return `<div class="jf-row ${java ? 'ok' : 'no'}"><b>Java ${m}</b><span title="${escapeHtml(p || r.error || '')}">${escapeHtml(label)}</span></div>`;
     };
     const html = [8, 17, 21, 25].map(row).join('');
     if (box.innerHTML !== html) box.innerHTML = html;
@@ -6841,7 +6857,7 @@
 
   function launchOpts() {
     return {
-      customResolution: false, width: 1280, height: 720, fullscreen: false,
+      customResolution: false, width: 1280, height: 720, fullscreen: false, minimizeGameLog: false,
       quickPlayType: 'none', quickPlayValue: '', extraJvmArgs: '', wrapper: '', preLaunch: '', postExit: '',
       ...((D.settings && D.settings.launchOptions) || {})
     };
@@ -6869,6 +6885,9 @@
         <select id="lo-win">${[['keep', 'Оставить как есть'], ['minimize', 'Свернуть в панель задач'], ['tray', 'Скрыть в трей']]
           .map(([v, l]) => `<option value="${v}" ${((D.settings && D.settings.windowOnLaunch) || 'keep') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <div class="field-hint lo-hint">Когда закроется последняя запущенная игра, окно вернётся само.</div></div>
+      <div class="toggle-row"><div><div class="tl">Сворачивать консоль при запуске игры</div>
+        <div class="ts">Лог продолжит записываться. Открыть его можно кнопкой в правом нижнем углу.</div></div>
+        <div class="switch ${o.minimizeGameLog ? 'on' : ''}" data-lo-toggle="minimizeGameLog"></div></div>
       <div class="field lo-gap"><label class="field-label">Quick Play - куда зайти сразу после запуска</label>
         <div class="field-row">
           <select id="lo-qp-type">${qpOpt('none', 'Выключено')}${qpOpt('multiplayer', 'Сервер')}${qpOpt('singleplayer', 'Одиночный мир')}${qpOpt('realms', 'Realms')}</select>
@@ -7285,7 +7304,8 @@
   function setGameLogPanel(open) {
     gameLog.panelOpen = open;
     gameLog.el.classList.toggle('hidden', !open);
-    if (open) { gameLog.unseen = 0; updateBadge(); renderGameLog(true); }
+    if (open) { gameLog.unseen = 0; renderGameLog(true); }
+    updateBadge();
   }
   function updateBadge() {
     const hasRun = !!gameLog.activeFolder;
@@ -7335,6 +7355,7 @@
     updateBadge();
   }
   function gameLogOnExit(info) {
+    if (info.folder !== gameLog.activeFolder) return;
     const code = info.code != null ? info.code : (info.signal || '?');
     pushGameLog({ stream: 'meta', line: `[MGL2] Процесс завершён (код ${code}, ~${info.minutes} мин)`, meta: true });
     gameLog.activeFolder = null;
@@ -7434,6 +7455,10 @@
     if (ipc) {
       ipc.on('mc:progress', (e, d) => setLaunchProgress(d.progress, d.status));
       ipc.on('mglsc:updated', () => { if (currentView === 'mycontent' && _myContentType === 'mod') loadMyContent(); });
+      ipc.on('mc:spawn', (e, d) => {
+        gameLogOnLaunched(d.folder);
+        setGameLogPanel(!launchOpts().minimizeGameLog);
+      });
       ipc.on('mc:launched', (e, d) => {
         setLaunchProgress(100, 'Minecraft запущен!');
         const btn = document.getElementById('launch-btn'); if (btn) btn.disabled = false;
@@ -7445,8 +7470,6 @@
           D.settings = { ...(D.settings || {}), lastVersion: d.folder, launchCounts: counts };
         }
         UiBus.emit('game:launched', d);
-        gameLogOnLaunched(d.folder);
-        setGameLogPanel(true);
         refreshSessions();
         setTimeout(() => { const p = document.getElementById('launch-progress'); if (p) p.classList.add('hidden'); }, 3000);
       });
