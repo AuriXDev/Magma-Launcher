@@ -663,12 +663,17 @@
     const ipc = getIpc();
     const scan = ipc ? await ipc.invoke('java:scan').catch(() => null) : null;
     const javas = (scan && scan.list) || [];
+    const accounts = ipc && await ipc.invoke('accounts', 'get');
     const cur = p.javaPath || '';
     const ram = (D.settings && D.settings.memoryMax) || 2048;
     showModal({
       title: 'Параметры сборки',
       bodyHtml: `
         <div class="field"><label class="field-label">Название</label><input type="text" id="pks-name" maxlength="60" value="${esc(p.name)}"></div>
+        <div class="field"><label class="field-label">Аккаунт сборки</label><select id="pks-account">
+          <option value="">Активный профиль</option>
+          ${(accounts?.profiles || []).map(a => `<option value="${esc(a.id)}" ${accounts.bindings[p.id] === a.id ? 'selected' : ''}>${esc(a.name)} · ${a.provider === 'ely' ? 'Ely.by' : 'Локальный'}</option>`).join('')}
+        </select></div>
         <div class="field"><label class="field-label">Память, МБ (пусто - как в настройках: ${ram})</label><input type="number" id="pks-mem" min="512" step="256" value="${p.memory || ''}" placeholder="${ram}"></div>
         <div class="field"><label class="field-label">Java</label><select id="pks-java">
           <option value="">Автоматически</option>
@@ -690,6 +695,8 @@
           resolution: { width: m.querySelector('#pks-w').value, height: m.querySelector('#pks-h').value },
           fullscreen: m.querySelector('#pks-fs').value === '' ? null : m.querySelector('#pks-fs').value === '1' } });
         if (!r || !r.ok) { toast('Ошибка: ' + ((r && r.error) || '')); return false; }
+        const bound = await ipc.invoke('accounts', 'bind', p.id, m.querySelector('#pks-account').value);
+        if (bound.error) { toast(bound.error); return false; }
         await loadPacks(); rerender(); toast('Сохранено');
         return true;
       }
@@ -704,8 +711,7 @@
     if (isRunning(p)) { ipc.invoke('mc:stop', 'inst:' + p.id); toast('Останавливаю: ' + p.name); return; }
     if (!p.ready) { toast('Сначала восстановите версию сборки'); return; }
     toast('Запуск «' + p.name + '»…');
-    const user = (D.settings && D.settings.username) || 'Player';
-    const r = await ipc.invoke('mc:launch', { instance: p.id, username: user });
+    const r = await ipc.invoke('mc:launch', { instance: p.id });
     if (r && r.ok) setTimeout(() => loadPacks().then(rerender), 800);
   }
   async function repairPack(id) {
@@ -747,7 +753,7 @@
     const p = packById(id);
     if (!p) return;
     const items = [
-      ['open', 'Открыть сборку'], ['play', isRunning(p) ? 'Остановить' : 'Играть'], ['settings', 'Параметры (имя, память, Java)'],
+      ['open', 'Открыть сборку'], ['play', isRunning(p) ? 'Остановить' : 'Играть'], ['settings', 'Параметры (имя, аккаунт, память, Java)'],
       ['icon', 'Сменить иконку'], p.icon ? ['icon-reset', 'Сбросить иконку'] : null, ['folder', 'Открыть папку'],
       ['duplicate', 'Дублировать сборку'], ['export', 'Экспорт в .mrpack'],
       ['repair', 'Восстановить версию'], '-', ['delete', 'Удалить сборку']

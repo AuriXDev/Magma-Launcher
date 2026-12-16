@@ -437,7 +437,6 @@ class MinecraftManager {
 
         onProgress(80, 'Запуск Minecraft…');
         console.log('[MGL2] java:', javaPath, wrapper.length ? '(wrapper: ' + wrapper.join(' ') + ')' : '');
-        console.log('[MGL2] args:', args.join(' '));
 
         const child = spawn(cmd, cmdArgs, {
           cwd: gameDir,

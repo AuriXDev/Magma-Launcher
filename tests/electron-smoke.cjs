@@ -52,6 +52,12 @@ app.on('browser-window-created', (_, win) => {
     if (level >= 3 && !msg.includes('ERR_NAME_NOT_RESOLVED')) console.error(msg);
   });
 });
+// Mock the provider only. Electron still uses the real OS-backed safeStorage.
+const ely = require('../scripts/ely');
+ely.authorize = async () => ({ code: 'test-code' });
+ely.exchange = async () => ({ access: 'test-access', refresh: 'test-refresh', expires: Date.now() + 3600000 });
+ely.profile = async () => ({ id: 'ely:test', name: 'DemoEly', provider: 'ely' });
+ely.skin = async () => null;
 require('../scripts/main');
 
 async function check() {
@@ -74,6 +80,25 @@ async function check() {
   };
   await waitFor(() => js("window.MGL_UI?.currentView === 'home' && !document.querySelector('#splash')"), 45000);
   assert.equal(activity.details, 'Главное меню');
+  await js("document.querySelector('#rail-account').click()");
+  await waitFor(() => js("document.querySelectorAll('.profile-entry').length === 1"));
+  await js("document.querySelector('#profile-nick').value='Alex'; document.querySelector('#profile-form').requestSubmit()");
+  await waitFor(() => readSettings().username === 'Alex');
+  await waitFor(() => js("document.querySelectorAll('.profile-entry').length === 2"));
+  await shoot('accounts-alpha');
+  assert.equal(typeof fetch, 'function');
+  await js("document.querySelector('#profile-login').click()");
+  await waitFor(() => readSettings().username === 'DemoEly');
+  await waitFor(() => js("document.querySelectorAll('.profile-entry').length === 3"));
+  assert.doesNotMatch(fs.readFileSync(path.join(settingsDir, 'accounts.json'), 'utf8'), /test-access|test-refresh/);
+  assert.doesNotMatch(JSON.stringify(readSettings()), /test-access|test-refresh|sealed/);
+  await shoot('accounts-ely-demo');
+  const blocked = await js("require('electron').ipcRenderer.invoke('mc:launch', {folder:'1.21.1', username:'Player_MGL'})");
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /Alpha 1/);
+  await js("document.querySelector('.profile-select').click()");
+  await waitFor(() => readSettings().username === 'Player_MGL');
+  await js("document.querySelector('#rail-account').click()");
   await js("MGL_UI.setView('mycontent')");
   await waitFor(() => activity.state === 'Моды');
   await js("MGL_UI.setView('settings')");

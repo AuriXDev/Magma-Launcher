@@ -52,7 +52,7 @@
 
   const NEWS_URL = 'https://gist.githubusercontent.com/AuriXDev/664e23438029adb3993d89fa2213dbfe/raw/data.json';
   const NEWS_REFRESH_MS = 20 * 60 * 1000;
-  const LAUNCHER_VERSION = '2.0.6';
+  const LAUNCHER_VERSION = '2.1.0-alpha.1';
   let _newsItems = [];
   let _newsLoaded = false;
   let _remoteMeta = { latestVersion: null, updateRepo: null };
@@ -97,6 +97,7 @@
   }
   // '2.0.10' > '2.0.9'; префикс «v» и хвосты вроде «-beta» игнорируются
   function cmpAppVer(a, b) {
+    if (String(a).split('-')[0] === String(b).split('-')[0] && String(a).includes('-') !== String(b).includes('-')) return String(a).includes('-') ? -1 : 1;
     const pa = String(a || '').replace(/^v/i, '').split(/[.\-+]/).map(x => parseInt(x, 10) || 0);
     const pb = String(b || '').replace(/^v/i, '').split(/[.\-+]/).map(x => parseInt(x, 10) || 0);
     for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -1330,12 +1331,11 @@
     const ipc = getIpc();
     if (!folder) { toast('Выберите версию'); return; }
     if (!ipc) { toast('Запуск доступен в приложении (Electron)'); return; }
-    const user = username || (document.getElementById('launch-user') || {}).value || (D.settings && D.settings.username) || 'Player';
     const mem = (D.settings && D.settings.memoryMax) || 2048;
     setLaunchProgress(5, 'Подготовка…');
     const btn = document.getElementById('launch-btn');
     if (btn) btn.disabled = true;
-    ipc.invoke('mc:launch', { folder, username: user, memoryMax: mem, quickPlay: extra && extra.quickPlay });
+    ipc.invoke('mc:launch', { folder, username, memoryMax: mem, quickPlay: extra && extra.quickPlay });
   }
 
   function initLaunchSection() {
@@ -1380,7 +1380,7 @@
     }));
 
     const userInput = document.getElementById('launch-user');
-    if (userInput) userInput.addEventListener('change', () => saveSettings({ username: userInput.value }));
+    bindNickname(userInput);
 
     if (btn) btn.addEventListener('click', async () => {
       const mc = pick.dataset.value, loader = lSel.value || 'vanilla';
@@ -1422,7 +1422,7 @@
         await refreshSidebarLibrary();
         toast('Установлено: ' + mc);
       }
-      doLaunch(folder, userInput ? userInput.value : undefined);
+      doLaunch(folder);
     });
   }
 
@@ -2782,7 +2782,7 @@
     });
     if (ram) ram.addEventListener('change', () => saveSettings({ memoryMax: parseInt(ram.value, 10) }));
     const setUser = content.querySelector('#set-username');
-    if (setUser) setUser.addEventListener('change', () => saveSettings({ username: setUser.value }));
+    bindNickname(setUser);
     const setJava = content.querySelector('#set-java');
     if (setJava) setJava.addEventListener('change', () => saveSettings({ javaPath: setJava.value }));
     const javaBrowse = content.querySelector('#set-java-browse');
@@ -4198,12 +4198,24 @@
       img.src = src;
     });
   }
+  const faces = new Map();
+  let localFace = 'assets/icons/steve.png';
+  function elyFace(p) {
+    if (!faces.has(p.id)) {
+      const task = getIpc().invoke('accounts', 'skin', p.id).then(src =>
+        src ? renderSkinFace(src) : 'assets/icons/steve.png').catch(() => 'assets/icons/steve.png');
+      faces.set(p.id, task);
+    }
+    return faces.get(p.id);
+  }
   async function updateAvatars() {
     if (!window.SkinStore) return;
+    const p = currentAccount();
     let active = SkinStore.getActive();
     if (!active && SkinStore.ensureDefaultSkin) { await SkinStore.ensureDefaultSkin(); active = SkinStore.getActive(); }
-    let face;
-    try { face = await renderSkinFace(active ? skinUrlToSrc(active.url) : 'assets/images/player.png'); } catch (e) { return; }
+    try { localFace = await renderSkinFace(active ? skinUrlToSrc(active.url) : 'assets/images/player.png'); } catch {}
+    const face = p?.provider === 'ely' ? await elyFace(p) : localFace;
+    if (p !== currentAccount()) return;
     document.querySelectorAll('.rail-session img, .profile-card img, .account-avatar img').forEach(img => {
       img.src = face;
       img.classList.add('skin-face');
@@ -7056,35 +7068,78 @@
     });
   }
 
-  function normTgUsername(v) {
-    return String(v || '').trim().replace(/^@+/, '').toLowerCase();
+  let accountState, loginPending = false;
+  function currentAccount() {
+    return accountState?.profiles.find(p => p.id === accountState.active);
   }
-  async function loadMglRegistry() {
+  function accountLabel(p) {
+    if (p?.provider !== 'ely') return 'Локальный аккаунт';
+    return 'Ely.by · ' + ({ ready: 'Вход выполнен', expired: 'Войдите снова',
+      unavailable: 'Нет связи' }[p.status] || 'Проверяем вход…');
+  }
+  async function accountCommand(action, value) {
     const ipc = getIpc();
-    const url = NEWS_URL + '?t=' + Date.now();
-    let data = null;
+    if (!ipc) return toast('Доступно в приложении');
     try {
-      if (ipc) data = await ipc.invoke('fetch-json', url);
-      else { const r = await fetch(url, { cache: 'no-store' }); data = await r.json(); }
-    } catch (e) { data = null; }
-    if (!data) return null;
-    return Array.isArray(data.registrations_meta) ? data.registrations_meta : [];
+      const data = await ipc.invoke('accounts', action, value);
+      if (data.error) { toast(data.error); applyAccountStatus(); return false; }
+      setProfiles(data);
+      return true;
+    } catch { toast('Не удалось загрузить аккаунты'); return false; }
   }
-  // Подписи статуса аккаунта: «Зарегистрирован» после входа, иначе локальный режим
+  function setProfiles(data) {
+    accountState = data;
+    const active = currentAccount();
+    D.settings.username = D.profile.name = active.name;
+    applyAccountStatus();
+    updateAvatars();
+  }
   function applyAccountStatus() {
-    const auth = (D.settings && D.settings.mglAuth) || null;
-    const registered = !!auth;
-    const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-    setText('profile-sub', registered ? 'Зарегистрирован' : 'Локальный аккаунт');
-    setText('account-title', registered ? 'Зарегистрирован' : 'Войдите в аккаунт');
-    setText('account-status', registered ? 'Зарегистрирован' : 'Оффлайн-режим');
-    setText('acc-mgl-status-tg', registered && auth.tgUsername ? '@' + auth.tgUsername : '');
-    const form = document.getElementById('acc-mgl-form');
-    const status = document.getElementById('acc-mgl-status');
-    if (form) form.classList.toggle('hidden', registered);
-    if (status) status.classList.toggle('hidden', !registered);
+    const active = currentAccount();
+    const name = active?.name || D.profile.name;
+    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    set('profile-name', name);
+    set('profile-sub', accountLabel(active));
+    set('account-title', name);
+    set('account-status', accountLabel(active));
+    set('account-uid', D.settings?.userId || '');
+    set('profile-login', loginPending ? 'Отменить вход' : 'Войти через Ely.by');
+    set('profile-note', accountState?.damaged ? 'Файл accounts.json повреждён. Исходный файл сохранён.' :
+      loginPending ? 'Завершите вход в браузере.' : active?.provider === 'ely'
+        ? 'Alpha 1 поддерживает вход в Ely.by. Для запуска игры выберите локальный профиль.' : '');
+    for (const field of document.querySelectorAll('#launch-user, #set-username')) {
+      field.value = name;
+      field.readOnly = active?.provider === 'ely';
+    }
+    const list = document.getElementById('profiles-list');
+    if (!list || !active) return;
+    const locals = accountState.profiles.filter(p => p.provider === 'local').length;
+    list.innerHTML = accountState.profiles.map(p => {
+      const selected = p.id === active.id;
+      return `<div class="profile-entry ${selected ? 'active' : ''}" data-profile="${escapeHtml(p.id)}">
+        <button class="profile-select" data-action="select" aria-pressed="${selected}">
+          <img src="assets/icons/steve.png" alt="">
+          <span><b translate="no">${escapeHtml(p.name)}</b><small>${accountLabel(p)}</small></span>
+          ${selected ? '<strong>✓</strong>' : ''}
+        </button>
+        ${p.provider === 'ely' ? '<button data-action="refresh" title="Обновить профиль" aria-label="Обновить профиль">↻</button>' : ''}
+        ${p.provider === 'ely' || locals > 1 ? '<button data-action="remove" title="Удалить профиль" aria-label="Удалить профиль">×</button>' : ''}
+      </div>`;
+    }).join('');
+    for (const row of list.children) {
+      const p = accountState.profiles.find(a => a.id === row.dataset.profile);
+      if (p.provider === 'ely') elyFace(p).then(src => { row.querySelector('img').src = src; });
+      else row.querySelector('img').src = localFace;
+    }
   }
-
+  function bindNickname(field) {
+    if (!field) return;
+    field.readOnly = currentAccount()?.provider === 'ely';
+    field.addEventListener('change', () => {
+      if (!getIpc()) saveSettings({ username: field.value });
+      else accountCommand('rename', field.value);
+    });
+  }
   function initAccountPopup() {
     const btn = document.getElementById('rail-account');
     const pop = document.getElementById('account-pop');
@@ -7092,98 +7147,43 @@
     const place = () => {
       const r = btn.getBoundingClientRect();
       pop.style.left = (r.right + 10) + 'px';
-      pop.style.bottom = Math.max(10, window.innerHeight - r.bottom) + 'px';
+      pop.style.bottom = Math.max(10, Math.min(60, window.innerHeight - r.bottom)) + 'px';
     };
-    const refreshContent = () => {
-      const s = D.settings || {};
-      const uid = s.userId || 'user_0000_0000_0000_0000';
-      const nick = s.username || D.profile.name || 'Player';
-      const uidEl = document.getElementById('account-uid');
-      const nickEl = document.getElementById('account-nick');
-      const mglNickInput = document.getElementById('acc-mgl-nick');
-      if (uidEl) uidEl.textContent = uid;
-      if (nickEl) nickEl.textContent = nick;
-      if (mglNickInput && !mglNickInput.value) mglNickInput.value = nick;
-      applyAccountStatus();
-    };
-    const closeOnce = (e) => {
-      if (e && (e.target === btn || btn.contains(e.target) || pop.contains(e.target))) return;
-      pop.classList.add('hidden');
-      document.removeEventListener('click', closeOnce);
-    };
-    btn.addEventListener('click', (e) => {
+    btn.addEventListener('click', e => {
       e.stopPropagation();
-      const willOpen = pop.classList.contains('hidden');
-      if (willOpen) {
-        refreshContent();
-        place();
-        pop.classList.remove('hidden');
-        setTimeout(() => document.addEventListener('click', closeOnce), 0);
-      } else {
+      pop.classList.toggle('hidden');
+      if (!pop.classList.contains('hidden')) { place(); applyAccountStatus(); }
+    });
+    document.addEventListener('click', e => {
+      if (!pop.contains(e.target) && !btn.contains(e.target)) pop.classList.add('hidden');
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') pop.classList.add('hidden');
+    });
+    getIpc()?.on('accounts:changed', (_, data) => setProfiles(data));
+    document.getElementById('profile-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const field = document.getElementById('profile-nick');
+      if (await accountCommand('local', field.value)) field.value = '';
+    });
+    document.getElementById('profile-login').addEventListener('click', async () => {
+      if (loginPending) return accountCommand('cancel');
+      loginPending = true;
+      applyAccountStatus();
+      try { faces.clear(); await accountCommand('login'); }
+      finally { loginPending = false; applyAccountStatus(); }
+    });
+    document.getElementById('profiles-list').addEventListener('click', async e => {
+      const action = e.target.closest('button')?.dataset.action;
+      if (!action) return;
+      const id = e.target.closest('[data-profile]').dataset.profile;
+      if (action === 'remove') {
         pop.classList.add('hidden');
-        document.removeEventListener('click', closeOnce);
+        const name = accountState.profiles.find(p => p.id === id).name;
+        if (!await confirmDialog({ title: 'Удалить профиль', message: name + ' — удалить с этого устройства? Сборки с этим профилем перейдут на активный аккаунт.', okText: 'Удалить', danger: true })) return;
       }
-    });
-    pop.querySelectorAll('[data-acc-tab]').forEach(tab =>
-      tab.addEventListener('click', (e) => {
-        e.stopPropagation();
-        pop.querySelectorAll('[data-acc-tab]').forEach(t => t.classList.toggle('active', t === tab));
-        pop.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== tab.dataset.accTab));
-      }));
-    const regBtn = document.getElementById('acc-mgl-register');
-    if (regBtn) regBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const ipc = getIpc(), url = 'https://t.me/mglauncherbot';
-      if (ipc) ipc.send('open-url', url); else window.open(url, '_blank');
-    });
-    const loginBtn = document.getElementById('acc-mgl-login');
-    if (loginBtn) loginBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const uid = (document.getElementById('acc-mgl-uid').value || '').trim();
-      const tg = normTgUsername(document.getElementById('acc-mgl-tg').value);
-      const nick = (document.getElementById('acc-mgl-nick').value || '').trim();
-      if (!uid) { toast('Введите UID'); return; }
-      if (!tg) { toast('Введите Telegram username'); return; }
-      loginBtn.disabled = true;
-      try {
-        const registry = await loadMglRegistry();
-        if (!registry) { toast('Не удалось загрузить базу MGL, проверьте интернет'); return; }
-        const member = registry.find(m =>
-          String(m.launcher_id || '').trim().toLowerCase() === uid.toLowerCase() &&
-          normTgUsername(m.tg_username) === tg);
-        if (!member) { toast('UID и Telegram не совпадают с базой MGL'); return; }
-        saveSettings({
-          userId: member.launcher_id,
-          username: nick || member.tg_username,
-          mglAuth: { uid: member.launcher_id, tgId: member.tg_id, tgUsername: member.tg_username }
-        });
-        applyAccountStatus();
-        refreshContent();
-        toast('MGL: вход выполнен как @' + member.tg_username);
-      } finally {
-        loginBtn.disabled = false;
-      }
-    });
-    const logoutBtn = document.getElementById('acc-mgl-logout');
-    if (logoutBtn) logoutBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      saveSettings({ mglAuth: null });
-      applyAccountStatus();
-      refreshContent();
-      toast('MGL: вы вышли из аккаунта');
-    });
-    const offBtn = document.getElementById('acc-mgl-offline');
-    if (offBtn) offBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const nick = (document.getElementById('acc-mgl-nick').value || '').trim();
-      if (nick) { saveSettings({ username: nick }); refreshContent(); }
-      pop.classList.add('hidden');
-      toast('Оффлайн-режим: ' + (nick || 'Player'));
-    });
-    const mjBtn = document.getElementById('acc-mj-login');
-    if (mjBtn) mjBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toast('Microsoft OAuth - в следующем обновлении');
+      if (action === 'refresh' || action === 'remove') faces.delete(id);
+      await accountCommand(action, id);
     });
     // клик по UID - скопировать
     const uidEl = document.getElementById('account-uid');
@@ -7439,6 +7439,7 @@
     });
     document.querySelector('.profile-card').addEventListener('click', () => setView('skins'));
     initAccountPopup();
+    if (getIpc()) accountCommand('get');
     const ipc = getIpc();
     document.getElementById('minimize-btn').addEventListener('click', () => ipc && ipc.send('minimize-window'));
     document.getElementById('close-btn').addEventListener('click', () => ipc && ipc.send('close-window'));

@@ -15,6 +15,40 @@ const DiscordPresence = require('./discord-presence');
 
 let mainWindow = null;
 const settings = new LauncherSettings();
+const Accounts = require('./accounts');
+const accounts = new Accounts(settings, require('electron').safeStorage);
+ipcMain.handle('accounts', async (event, action, value, id) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
+    return { error: 'Доступ запрещён' };
+  try {
+    switch (action) {
+      case 'get': break;
+      case 'local': accounts.local(value); break;
+      case 'rename': accounts.local(value, true); break;
+      case 'select': accounts.select(value); break;
+      case 'remove': accounts.remove(value); break;
+      case 'bind':
+        if (!instances.read(value)) throw new Error('Сборка не найдена');
+        accounts.bind(value, id);
+        break;
+      case 'login': await accounts.login(url => shell.openExternal(url)); break;
+      case 'cancel': accounts.controller?.abort(); break;
+      case 'refresh': await accounts.refresh(value, true); break;
+      case 'skin': {
+        const p = accounts.find(value);
+        return p?.provider === 'ely' ? require('./ely').skin(p.name).catch(() => null) : null;
+      }
+      default: throw new Error('Неизвестное действие');
+    }
+    return accounts.snapshot();
+  } catch (error) { return { error: error.message }; }
+});
+async function refreshAccounts() {
+  const before = JSON.stringify(accounts.snapshot());
+  await Promise.all(accounts.data.profiles.filter(p => p.provider === 'ely').map(p => accounts.refresh(p.id)));
+  if (before !== JSON.stringify(accounts.snapshot())) sendRenderer('accounts:changed', accounts.snapshot());
+}
+app.on('will-quit', () => accounts.controller?.abort());
 const discord = new DiscordPresence((address, dir) =>
   parseServersDat(dir).find(s => normIp(s.ip) === address)?.name);
 function syncDiscord() { discord.enable(settings.get('discordPresence') !== false); }
@@ -69,6 +103,7 @@ const plugins = new PluginHost({
 
 // Сборки (instances/<имя>) - scripts/instances.js
 const instances = require('./instances')({
+  clearBinding(id) { if (Object.hasOwn(accounts.data.bindings, id)) accounts.bind(id, ''); },
   ipcMain, shell, getManager: () => manager, minecraftDir: () => minecraftDir(), sendRenderer: (ch, d) => sendRenderer(ch, d),
   httpsJson: (u) => httpsJson(u), downloadFile: (u, d, p) => downloadFile(u, d, p),
   mlInstall: (...a) => mlInstall(...a), describeInstalled: () => describeInstalled(), detectLoaderVersion: (f, l) => detectLoaderVersion(f, l),
@@ -2118,7 +2153,7 @@ ipcMain.handle('sys:info', () => {
   };
 });
 ipcMain.handle('settings:reset', () => {
-  const keep = { userId: settings.get('userId'), minecraftDir: settings.get('minecraftDir'), customServers: settings.get('customServers'), managedServers: settings.get('managedServers'), pluginsEnabled: settings.get('pluginsEnabled'), plugins: settings.get('plugins') };
+  const keep = { username: accounts.find().name, userId: settings.get('userId'), minecraftDir: settings.get('minecraftDir'), customServers: settings.get('customServers'), managedServers: settings.get('managedServers'), pluginsEnabled: settings.get('pluginsEnabled'), plugins: settings.get('plugins') };
   settings.data = { ...settings.defaults, ...keep };
   settings.save();
   applyLanguage();
@@ -2145,7 +2180,7 @@ ipcMain.handle('settings:import', async () => {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Неверный формат файла');
     const clean = {};
     Object.keys(settings.defaults).concat(Object.keys(data)).forEach(k => {
-      if (k === 'userId' || !(k in data)) return;
+      if (['userId', 'username', 'mglAuth'].includes(k) || !(k in data)) return;
       if (/^[A-Za-z0-9_]+$/.test(k)) clean[k] = data[k];
     });
     settings.update(clean);
@@ -2157,6 +2192,7 @@ ipcMain.handle('settings:import', async () => {
 });
 ipcMain.handle('settings:get', () => settings.getAll());
 ipcMain.handle('settings:save', (e, patch) => {
+  if (patch) { delete patch.mglAuth; delete patch.username; }
   settings.update(patch || {}); settings.save();
   if (patch && 'language' in patch) { applyLanguage(); updateTray(); }
   if (patch && ('discordPresence' in patch || 'language' in patch)) syncDiscord();
@@ -2248,7 +2284,7 @@ function buildLaunchOptions(override) {
 }
 
 ipcMain.handle('mc:launch', async (e, args) => {
-  let { folder, username, memoryMax, quickPlay, instance } = args || {};
+  let { folder, memoryMax, quickPlay, instance } = args || {};
   const send = (progress, status) => sendRenderer('mc:progress', { progress, status });
   // instance - id сборки: своя папка игры (gameDir) и ключ процесса inst:<id>; версия берётся из instance.json
   let inst = null;
@@ -2264,6 +2300,8 @@ ipcMain.handle('mc:launch', async (e, args) => {
   const key = inst ? 'inst:' + inst.id : folder;
   const gameDir = inst ? instances.dirOf(inst.id) : null;
   try {
+    const profileName = accounts.launchName(inst?.id);
+    const name = (!inst && args?.username) || profileName;
     const profile = inst && inst.loader && inst.mc ? inst : instanceInfo(folder);
     send(5, 'Поиск Java…');
     const major = manager.javaMajorFor(folder);
@@ -2280,7 +2318,6 @@ ipcMain.handle('mc:launch', async (e, args) => {
     }
     console.log('[MGL2] java:', javaPath, '(требуется Java', major, ')');
     const mem = (inst && inst.memory) || memoryMax || settings.get('memoryMax') || 2048;
-    const name = username || settings.get('username');
     if (settings.get('useMglSc')) {
       send(10, 'MGL S&C…');
       try {
@@ -2358,11 +2395,11 @@ ipcMain.handle('mc:launch', async (e, args) => {
     });
 
     // у сборок счётчики/время в instance.json, а «Продолжить играть» (lastVersion) - только для версий Библиотеки
-    if (inst) settings.update({ username: name, lastInstance: inst.id });
+    if (inst) settings.update({ lastInstance: inst.id });
     else {
       const counts = settings.get('launchCounts') || {};
       counts[folder] = (counts[folder] || 0) + 1;
-      settings.update({ launchCounts: counts, lastVersion: folder, username: name });
+      settings.update({ launchCounts: counts, lastVersion: folder });
     }
     settings.save();
 
@@ -2555,6 +2592,8 @@ app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('com.magmalauncher.mgl2');
   applyLanguage();
   syncDiscord();
+  refreshAccounts();
+  setInterval(refreshAccounts, 60000).unref();
   plugins.boot();
   createWindow();
   crashReporter.note(`Лаунчер ${app.getVersion()} запущен`);

@@ -2260,3 +2260,32 @@ body.no-anim .mgl-mlg-img{ transition:none; }
 .upd-list{ max-height:360px; overflow:auto; }
 .upd-row{ display:flex; align-items:center; gap:10px; cursor:pointer; }
 #backups-card .settings-data-actions{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+
+/* Account switcher */
+#account-pop { width:min(376px,calc(100vw - 110px)); }
+#account-pop .account-pop-content { max-height:calc(100vh - 95px); overflow:auto; gap:12px; }
+#account-pop .account-pop-bg { opacity:.28; }
+#account-pop .account-head { margin:0; }
+#profiles-list { display:grid; gap:5px; max-height:31vh; overflow:auto; flex-shrink:0; }
+.profile-entry { display:flex; align-items:center; padding:4px; border:1px solid var(--border); border-radius:9px; background:rgba(var(--rail-rgb),.68); }
+.profile-entry.active { border-color:var(--accent); }
+.profile-entry button { color:var(--text-dim); font:inherit; cursor:pointer; border:0; background:none; padding:6px; border-radius:6px; }
+.profile-entry button:hover { color:var(--text); background:rgba(128,128,128,.14); }
+.profile-entry button[data-action="remove"]:hover { color:#ff8585; }
+.profile-entry .profile-select { flex:1; min-width:0; display:flex; align-items:center; gap:10px; text-align:left; color:var(--text); font-size:13px; }
+.profile-select img { width:30px; height:30px; image-rendering:pixelated; border-radius:5px; }
+.profile-select span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.profile-select small { display:block; color:var(--text-dim); margin-top:4px; font-size:11px; }
+.profile-select strong { margin-left:auto; color:var(--accent); font-size:16px; }
+#profile-form { margin:0; }
+#profile-form label { color:var(--text-dim); }
+#account-pop .account-avatar { border-color:var(--accent); box-shadow:none; }
+#account-pop .account-sub { background:none; color:var(--text); padding:0; }
+#account-pop .profile-entry button:not(.profile-select) { font:16px Arial,sans-serif; min-width:28px; }
+.profile-add { display:flex; gap:6px; }
+.profile-add input { min-width:0; flex:1; }
+.profile-add button { flex:0; }
+#profile-note { color:var(--text-dim); }
+#profile-note:empty { display:none; }
+#account-pop .account-title { overflow-wrap:anywhere; }
+#account-pop .account-head > div:last-child { min-width:0; }

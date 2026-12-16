@@ -143,45 +143,20 @@
       <div class="account-head">
         <div class="account-avatar"><img src="assets/icons/steve.png" alt=""></div>
         <div>
-          <div class="account-title" id="account-title">Войдите в аккаунт</div>
-          <div class="account-sub" id="account-sub"><span id="account-status">Оффлайн-режим</span> · <span id="account-nick">Player_MGL</span></div>
+          <div class="account-title" id="account-title">Аккаунты</div>
+          <div class="account-sub" id="account-status">Локальный аккаунт</div>
         </div>
       </div>
-      <div class="account-tabs">
-        <button class="account-tab active" data-acc-tab="mgl">MGL</button>
-        <button class="account-tab" data-acc-tab="mojang">Microsoft / Mojang</button>
-      </div>
-      <div class="account-body">
-        <div class="account-pane" data-pane="mgl">
-          <div class="account-status hidden" id="acc-mgl-status">
-            <div>Вы вошли как <b id="acc-mgl-status-tg"></b></div>
-            <button class="account-btn ghost" id="acc-mgl-logout">Выйти</button>
-          </div>
-          <div id="acc-mgl-form">
-            <div class="account-field"><label>UID</label>
-              <input type="text" id="acc-mgl-uid" placeholder="user_0000_0000_0000_0000"></div>
-            <div class="account-field"><label>Telegram username</label>
-              <input type="text" id="acc-mgl-tg" placeholder="@username"></div>
-            <div class="account-field"><label>Никнейм в игре</label>
-              <input type="text" id="acc-mgl-nick" placeholder="Введите ник"></div>
-            <div class="account-actions">
-              <button class="account-btn primary" id="acc-mgl-login">Войти</button>
-              <button class="account-btn ghost" id="acc-mgl-offline">Продолжить как оффлайн</button>
-            </div>
-            <button class="account-btn ghost account-register" id="acc-mgl-register" title="Telegram-бот @mglauncherbot">
-              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.9-3.6-2.4 2.3c-.3.3-.5.5-1 .5l.3-5 9.2-8.3c.4-.4-.1-.6-.6-.2L6.1 13.1 1.2 11.6c-1-.3-1.1-1 .2-1.5L20.6 2.7c.9-.3 1.6.2 1.3 1.6z"/></svg>
-              Нет аккаунта? Зарегистрироваться в @mglauncherbot</button>
-          </div>
+      <div id="profiles-list" role="group" aria-label="Аккаунты"></div>
+      <form id="profile-form" class="account-field">
+        <label for="profile-nick">Новый локальный профиль</label>
+        <div class="profile-add">
+          <input type="text" id="profile-nick" required maxlength="16" autocomplete="off" placeholder="Никнейм">
+          <button class="account-btn ghost" type="submit">Добавить</button>
         </div>
-        <div class="account-pane hidden" data-pane="mojang">
-          <div class="account-field"><label>Email Microsoft/Mojang</label>
-            <input type="text" id="acc-mj-email" placeholder="you@outlook.com"></div>
-          <div class="account-actions">
-            <button class="account-btn primary" id="acc-mj-login">Войти через Microsoft</button>
-          </div>
-          <div class="account-hint">OAuth-вход через Microsoft появится в следующем обновлении. Пока сохраняется только локально.</div>
-        </div>
-      </div>
+      </form>
+      <button class="account-btn primary" id="profile-login">Войти через Ely.by</button>
+      <div id="profile-note" class="account-hint" role="status"></div>
       <div class="account-foot">
         <div class="account-uid-label">UID</div>
         <div class="account-uid" id="account-uid">user_0000_0000_0000_0000</div>
