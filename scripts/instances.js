@@ -387,7 +387,6 @@ module.exports = function createInstances(deps) {
       const dir = dirOf(id);
       if (getManager().getRunning().some(r => r.folder === 'inst:' + id)) throw new Error('Сначала закройте игру');
       if (!fs.existsSync(path.join(dir, META))) throw new Error('Сборка не найдена');
-      deps.clearBinding?.(id);
       fs.rmSync(dir, { recursive: true, force: true });
       return { ok: true };
     } catch (err) { return { ok: false, error: err.message }; }

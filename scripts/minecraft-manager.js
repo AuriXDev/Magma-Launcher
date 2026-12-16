@@ -261,12 +261,13 @@ class MinecraftManager {
       game_directory: ctx.gameDir || this.minecraftDir, assets_root: this.assetsDir,
       game_assets: this.assetsDir,
       assets_index_name: vdata.assets || 'legacy',
-      auth_uuid: (() => { // офлайн-UUID как у сервера: md5("OfflinePlayer:<ник>"), иначе 1.21+ падает на "Invalid UUID string: 0"
+      auth_uuid: ctx.auth?.uuid || (() => { // офлайн-UUID как у сервера: md5("OfflinePlayer:<ник>"), иначе 1.21+ падает на "Invalid UUID string: 0"
         const h = require('crypto').createHash('md5').update('OfflinePlayer:' + (ctx.username || 'Player')).digest();
         h[6] = (h[6] & 0x0f) | 0x30; h[8] = (h[8] & 0x3f) | 0x80;
         return h.toString('hex');
-      })(), auth_access_token: '0', auth_session: '0',
-      user_properties: '{}', user_type: 'msa', version_type: vdata.type || 'release',
+      })(), auth_access_token: ctx.auth?.access || '0',
+      auth_session: ctx.auth ? 'token:' + ctx.auth.access + ':' + ctx.auth.uuid : '0',
+      user_properties: '{}', user_type: ctx.auth ? 'mojang' : 'msa', version_type: vdata.type || 'release',
       resolution_width: String(res ? res.width : 854), resolution_height: String(res ? res.height : 480),
       clientid: '0', auth_xuid: '0', natives_directory: ctx.natives,
       launcher_name: 'MGL2', launcher_version: '2.0', classpath: ctx.classpath,
@@ -298,7 +299,7 @@ class MinecraftManager {
     } else {
       out = ['--username', ctx.username, '--version', vdata.id || vdata._id,
         '--gameDir', ctx.gameDir || this.minecraftDir, '--assetsDir', this.assetsDir,
-        '--assetIndex', vdata.assets || 'legacy', '--accessToken', '0', '--userType', 'msa'];
+        '--assetIndex', vdata.assets || 'legacy', '--accessToken', map.auth_access_token, '--userType', map.user_type, '--uuid', map.auth_uuid];
     }
     if (res && !out.includes('--width')) out.push('--width', String(res.width), '--height', String(res.height));
     if (ctx.fullscreen && !out.includes('--fullscreen')) out.push('--fullscreen');
@@ -423,10 +424,12 @@ class MinecraftManager {
         const res = launch.resolution && +launch.resolution.width > 0 && +launch.resolution.height > 0
           ? { width: Math.round(+launch.resolution.width), height: Math.round(+launch.resolution.height) } : null;
         const ctx = {
-          username: username || 'Player', memoryMax: memoryMax || 2048, natives, classpath,
+          auth: opts.auth, username: username || 'Player', memoryMax: memoryMax || 2048, natives, classpath,
           resolution: res, fullscreen: !!launch.fullscreen, quickPlay: launch.quickPlay || null, gameDir
         };
         const jvm = this.buildJvmArgs(vdata, ctx);
+        if (opts.auth) jvm.unshift('-javaagent:' + opts.auth.agent + '=ely.by');
+        const redact = line => opts.auth ? line.replaceAll(opts.auth.access, '[скрыто]') : line;
         const game = this.buildGameArgs(vdata, ctx);
         const extraJvm = splitArgs(launch.extraJvmArgs);
         const args = jvm.concat(extraJvm, [vdata.mainClass], game);
@@ -455,10 +458,10 @@ class MinecraftManager {
             while ((idx = buf.indexOf('\n')) >= 0) {
               const line = buf.slice(0, idx).replace(/\r$/, '');
               buf = buf.slice(idx + 1);
-              if (line) onLog({ folder: key, stream: label, line });
+              if (line) onLog({ folder: key, stream: label, line: redact(line) });
             }
           });
-          stream.on('end', () => { if (buf) onLog({ folder: key, stream: label, line: buf }); });
+          stream.on('end', () => { if (buf) onLog({ folder: key, stream: label, line: redact(buf) }); });
         };
         pipe(child.stdout, 'stdout');
         pipe(child.stderr, 'stderr');

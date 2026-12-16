@@ -21,28 +21,25 @@ function fixture(t) {
   return { settings, storage, api, a: new Accounts(settings, storage, api) };
 }
 
-test('2.0.6 migration, local profiles, bindings, restart and removal', t => {
+test('2.0.6 migration, local profiles, ignore old bindings, restart and removal', async t => {
   const { a, settings, storage } = fixture(t);
   assert.deepEqual(settings.data, { username: 'OldPlayer', userId: 'kept' });
   const first = a.find().id;
   a.local('Alex');
   assert.throws(() => a.local('aleX'));
   assert.throws(() => a.local('<bad>'));
-  a.bind('pack', first);
+  fs.writeFileSync(a.file, JSON.stringify({ ...a.data, bindings: { pack: first } }));
   const b = new Accounts(settings, storage);
-  assert.equal(b.launchName('pack'), 'OldPlayer');
-  assert.equal(b.launchName(), 'Alex');
+  assert.equal(b.snapshot().bindings, undefined);
+  assert.equal((await b.gameProfile()).name, 'Alex');
   b.remove(first);
-  assert.equal(b.launchName('pack'), 'Alex');
+  assert.equal((await b.gameProfile()).name, 'Alex');
   assert.throws(() => b.remove(b.find().id));
 });
 
 test('Ely metadata only, no implicit offline game, one concurrent refresh', async t => {
   const { a, api, settings } = fixture(t);
-  a.bind('local', a.find().id);
   await a.login();
-  assert.throws(() => a.launchName(), /Alpha 1/);
-  assert.equal(a.launchName('local'), 'OldPlayer');
   const id = a.find().id;
   assert.doesNotMatch(JSON.stringify([settings.data, a.snapshot()]), /fake-token|fake-refresh|sealed/);
   let count = 0;
@@ -54,9 +51,11 @@ test('Ely metadata only, no implicit offline game, one concurrent refresh', asyn
   await Promise.all([a.refresh(id), a.refresh(id)]);
   assert.equal(count, 1);
   assert.equal(a.status.get(id), 'ready');
+  assert.equal((await a.gameProfile()).access, 'renewed');
   api.profile = async () => { throw Object.assign(new Error(), { expired: true }); };
   await a.refresh(id, true);
   assert.equal(a.status.get(id), 'expired');
+  await assert.rejects(a.gameProfile(), /истекла/);
 });
 
 test('a late refresh cannot restore a removed account', async t => {

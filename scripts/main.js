@@ -17,7 +17,7 @@ let mainWindow = null;
 const settings = new LauncherSettings();
 const Accounts = require('./accounts');
 const accounts = new Accounts(settings, require('electron').safeStorage);
-ipcMain.handle('accounts', async (event, action, value, id) => {
+ipcMain.handle('accounts', async (event, action, value) => {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
     return { error: 'Доступ запрещён' };
   try {
@@ -27,10 +27,6 @@ ipcMain.handle('accounts', async (event, action, value, id) => {
       case 'rename': accounts.local(value, true); break;
       case 'select': accounts.select(value); break;
       case 'remove': accounts.remove(value); break;
-      case 'bind':
-        if (!instances.read(value)) throw new Error('Сборка не найдена');
-        accounts.bind(value, id);
-        break;
       case 'login': await accounts.login(url => shell.openExternal(url)); break;
       case 'cancel': accounts.controller?.abort(); break;
       case 'refresh': await accounts.refresh(value, true); break;
@@ -95,15 +91,13 @@ function minecraftDir() {
 let manager = new MinecraftManager(minecraftDir());
 
 const plugins = new PluginHost({
-  settings, electron: require('electron'),
-  getWindow: () => mainWindow, getManager: () => manager, minecraftDir: () => minecraftDir(),
+  settings,
   sendRenderer: (ch, payload) => sendRenderer(ch, payload),
   launcherVersion: app.getVersion()
 });
 
 // Сборки (instances/<имя>) - scripts/instances.js
 const instances = require('./instances')({
-  clearBinding(id) { if (Object.hasOwn(accounts.data.bindings, id)) accounts.bind(id, ''); },
   ipcMain, shell, getManager: () => manager, minecraftDir: () => minecraftDir(), sendRenderer: (ch, d) => sendRenderer(ch, d),
   httpsJson: (u) => httpsJson(u), downloadFile: (u, d, p) => downloadFile(u, d, p),
   mlInstall: (...a) => mlInstall(...a), describeInstalled: () => describeInstalled(), detectLoaderVersion: (f, l) => detectLoaderVersion(f, l),
@@ -2300,9 +2294,21 @@ ipcMain.handle('mc:launch', async (e, args) => {
   const key = inst ? 'inst:' + inst.id : folder;
   const gameDir = inst ? instances.dirOf(inst.id) : null;
   try {
-    const profileName = accounts.launchName(inst?.id);
-    const name = (!inst && args?.username) || profileName;
     const profile = inst && inst.loader && inst.mc ? inst : instanceInfo(folder);
+    const activeId = accounts.data.active;
+    const isEly = accounts.find().provider === 'ely';
+    let agent;
+    if (isEly) {
+      const version = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(profile.mc || folder);
+      if (version && (+version[1] < 1 || (+version[1] === 1 && (+version[2] < 7 || (+version[2] === 7 && +(version[3] || 0) < 2)))))
+        throw new Error('Для Ely.by нужна версия Minecraft 1.7.2 или новее.');
+      send(2, 'Проверка authlib-injector…');
+      agent = await require('./ely-agent').ensureAgent(settings.dir);
+    }
+    send(4, 'Проверка профиля…');
+    const identity = await accounts.gameProfile().finally(() => sendRenderer('accounts:changed', accounts.snapshot()));
+    if (activeId !== accounts.data.active) throw new Error('Аккаунт изменился. Повторите запуск.');
+    const name = identity.name;
     send(5, 'Поиск Java…');
     const major = manager.javaMajorFor(folder);
     const perInst = (inst && inst.javaPath) || (settings.get('instanceJava') || {})[folder];
@@ -2318,7 +2324,19 @@ ipcMain.handle('mc:launch', async (e, args) => {
     }
     console.log('[MGL2] java:', javaPath, '(требуется Java', major, ')');
     const mem = (inst && inst.memory) || memoryMax || settings.get('memoryMax') || 2048;
-    if (settings.get('useMglSc')) {
+    if (isEly) {
+      send(10, 'Профиль Ely.by…');
+      // The local skin provider must not override the authenticated skin.
+      if (settings.get('useMglSc')) {
+        const dir = contentDirFor('mod', gameDir);
+        for (const mod of mglBundled()) {
+          const file = path.join(dir, mod.file);
+          if (!fs.existsSync(file)) continue;
+          if (fs.existsSync(file + '.disabled')) throw new Error('Проверьте дубликаты MGL S&C в папке mods');
+          fs.renameSync(file, file + '.disabled');
+        }
+      }
+    } else if (settings.get('useMglSc')) {
       send(10, 'MGL S&C…');
       try {
         const r = mglApplyForLaunch(profile, gameDir);
@@ -2338,14 +2356,12 @@ ipcMain.handle('mc:launch', async (e, args) => {
       try { await extras.backupWorlds(gameDir || minecraftDir()); } catch (err) { console.warn('[MGL2] backup', err.message); }
     }
     send(12, 'Подготовка скина/плаща…');
-    const applied = applyActiveSkinCape(name, gameDir);
+    const applied = isEly ? {} : applyActiveSkinCape(name, gameDir);
     if (applied.skin || applied.cape) {
       console.log('[MGL2] applied', applied);
     }
     const launch = buildLaunchOptions({ quickPlay: quickPlay && quickPlay.type && quickPlay.value ? quickPlay : null, inst });
-    const ctx = { folder, instance: inst, gameDir: gameDir || minecraftDir(), username: name, memoryMax: mem, javaPath, launch, cancelled: null, cancel(reason) { this.cancelled = reason || 'Запуск отменён плагином'; } };
-    await plugins.emit('launch:before', ctx);
-    if (ctx.cancelled) throw new Error(ctx.cancelled);
+    if (activeId !== accounts.data.active) throw new Error('Аккаунт изменился. Повторите запуск.');
     if (launch.quickPlay && launch.quickPlay.type === 'multiplayer') {
       const hist = (settings.get('serverHistory') || []).filter(h => h.ip !== launch.quickPlay.value);
       hist.unshift({ name: (quickPlay && quickPlay.name) || launch.quickPlay.value, ip: launch.quickPlay.value, ts: Date.now() });
@@ -2355,17 +2371,15 @@ ipcMain.handle('mc:launch', async (e, args) => {
     userStopped.delete(key);
     crashReporter.note(`Запуск ${key} · ${folder} · Java ${major} (${javaPath}) · ${mem} МБ`);
     await manager.launchInstalled(folder, {
-      username: ctx.username,
-      memoryMax: ctx.memoryMax,
-      javaPath: ctx.javaPath,
-      launch: ctx.launch,
+      username: name, memoryMax: mem, javaPath, launch,
+      auth: isEly ? { access: identity.access, uuid: identity.uuid, agent } : null,
       gameDir: gameDir || undefined, key,
       onAssetsProgress: (d) => sendRenderer('assets:progress', d),
       onProgress: send,
       onSpawn: startedAt => {
         discord.start(key, {
           mc: profile.mc || folder, loader: profile.loader, name: inst?.name,
-          quickPlay: ctx.launch?.quickPlay, startedAt, gameDir: ctx.gameDir
+          quickPlay: launch.quickPlay, startedAt, gameDir: gameDir || minecraftDir()
         });
         sendRenderer('mc:spawn', { folder: key });
       },
@@ -2373,7 +2387,7 @@ ipcMain.handle('mc:launch', async (e, args) => {
         discord.log(key, entry.line);
         crashReporter.gameLine(key, entry);
         sendRenderer('mc:log', entry);
-        plugins.emitSync('game:log', entry);
+
       },
       onExit: (info) => {
         discord.exit(key);
@@ -2388,7 +2402,7 @@ ipcMain.handle('mc:launch', async (e, args) => {
         settings.save();
         if (inst) instances.recordPlay(inst.id, addSec);
         sendRenderer('mc:exit', { ...info, playtimeSeconds: totalSec });
-        plugins.emit('game:exit', { folder, ...info, version: folder, instance: inst && inst.id, playtimeSeconds: totalSec });
+
         if (settings.get('autoBackupWorlds') !== false) extras.backupWorlds(gameDir || minecraftDir()).catch(() => {});
         try { restoreWindowAfterGame(); } catch (e) { console.warn('[MGL2] restoreWindow', e.message); }
       }
@@ -2404,7 +2418,7 @@ ipcMain.handle('mc:launch', async (e, args) => {
     settings.save();
 
     sendRenderer('mc:launched', { folder: key, version: folder, instance: inst && inst.id });
-    plugins.emit('launch:after', { folder, instance: inst && inst.id, username: ctx.username });
+
     applyWindowOnLaunch();
     return { ok: true };
   } catch (err) {
@@ -2594,14 +2608,15 @@ app.whenReady().then(() => {
   syncDiscord();
   refreshAccounts();
   setInterval(refreshAccounts, 60000).unref();
-  plugins.boot();
+  plugins.ready = require('quickjs-emscripten').getQuickJS().then(() => plugins.boot())
+    .catch(err => plugins.autoDisableSystem('Не удалось запустить изоляцию плагинов', { error: err.message }));
   createWindow();
   crashReporter.note(`Лаунчер ${app.getVersion()} запущен`);
   extras.startScheduler();
   setTimeout(() => { mglUpdateFromRepo().then(r => { if (r && r.ok && r.updated.length) { console.log('[MGL2] MGL S&C обновлён:', r.updated.join(', ')); sendRenderer('mglsc:updated', r); } }); }, 5000);
   setTimeout(() => { try { rotateGameLogs(); } catch (e) { console.warn('[MGL2] rotateGameLogs', e.message); } }, 8000);
 });
-app.on('will-quit', () => { discord.enable(false); plugins.emitSync('app:quit', {}); plugins.unloadAll(); plugins.clearLock(); });
+app.on('will-quit', () => { discord.enable(false); plugins.unloadAll(); plugins.clearLock(); });
 
 // ---------- отчёты о сбоях (scripts/crash-reporter.js) ----------
 ipcMain.on('crash:renderer', (e, d) => {
@@ -2745,10 +2760,10 @@ ipcMain.on('icons:migrate', (e, old) => {
 });
 
 const pluginsOk = (fn) => async (e, arg) => {
-  try { const r = await fn(arg); return { ok: true, ...(r || {}), state: plugins.describe() }; }
+  try { await plugins.ready; const r = await fn(arg); return { ok: true, ...(r || {}), state: plugins.describe() }; }
   catch (err) { return { ok: false, error: err.message, state: plugins.describe() }; }
 };
-ipcMain.handle('plugins:list', () => plugins.describe());
+ipcMain.handle('plugins:list', async () => { await plugins.ready; return plugins.describe(); });
 ipcMain.handle('plugins:setSystem', pluginsOk((on) => plugins.setSystem(!!on)));
 ipcMain.handle('plugins:setEnabled', pluginsOk(({ id, enabled }) => plugins.setEnabled(id, enabled)));
 ipcMain.handle('plugins:reload', pluginsOk((id) => plugins.reload(id || null)));
@@ -2760,10 +2775,11 @@ ipcMain.handle('plugins:install', pluginsOk(async (kind) => {
     ? { title: 'Папка плагина (с plugin.json)', properties: ['openDirectory'] }
     : { title: 'Архив плагина', properties: ['openFile'], filters: [{ name: 'ZIP', extensions: ['zip'] }] });
   if (r.canceled || !r.filePaths.length) return { canceled: true };
-  const id = plugins.install(r.filePaths[0]);
-  plugins.setEnabled(id, true);
-  return { id };
+  return plugins.review(r.filePaths[0]);
 }));
+ipcMain.handle('plugins:confirm', pluginsOk(ticket => ({ id: plugins.install(ticket) })));
+ipcMain.on('plugins:cancel', (_, ticket) => plugins.cancel(ticket));
+ipcMain.handle('plugins:click', pluginsOk(({ id, index }) => plugins.click(id, index)));
 ipcMain.handle('plugins:readLog', (e, id) => ({
   text: plugins.tail(id ? `${id}.log` : 'plugins.log', 400),
   crashes: (() => { try { return fs.readdirSync(plugins.logsDir).filter(f => f.startsWith('crash-')).sort().reverse().slice(0, 30); } catch (err) { return []; } })()
@@ -2782,41 +2798,11 @@ ipcMain.on('plugins:open', (e, what) => {
   try { fs.mkdirSync(target, { recursive: true }); } catch (err) {}
   shell.openPath(target);
 });
-// Руководство по плагинам: свежая версия с GitHub (docs/PLUGINS.md), при ошибке сети - кэш, затем файл из папки лаунчера
-const PLUGINS_DOC_URL = `https://raw.githubusercontent.com/${UPDATE_REPO}/main/docs/PLUGINS.md`;
-ipcMain.handle('plugins:readDocs', async () => {
-  const cache = path.join(settings.dir, 'PLUGINS.cache.md');
-  try {
-    const text = (await netBuffer(PLUGINS_DOC_URL)).toString('utf8');
-    if (text.trim()) {
-      try { fs.mkdirSync(settings.dir, { recursive: true }); fs.writeFileSync(cache, text); } catch (e) {}
-      return text;
-    }
-  } catch (e) { console.warn('[MGL2] plugins:readDocs github', e.message); }
-  const cands = [
-    cache,
-    app.isPackaged && process.resourcesPath ? path.join(process.resourcesPath, 'PLUGINS.md') : null,
-    path.join(__dirname, '..', 'docs', 'PLUGINS.md')
-  ].filter(Boolean);
-  const f = cands.find(x => fs.existsSync(x));
-  try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch (e) { return ''; }
+// Руководство поставляется вместе с текущей версией API.
+ipcMain.handle('plugins:readDocs', () => {
+  const file = app.isPackaged ? path.join(process.resourcesPath, 'PLUGINS.md') : path.join(__dirname, '..', 'docs', 'PLUGINS.md');
+  try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
 });
 ipcMain.on('plugins:ready', (e, ids) => plugins.rendererReady(ids));
-ipcMain.on('plugins:fail', (e, d) => {
-  if (!d || !d.id) return;
-  const err = new Error(d.message || 'ошибка'); err.stack = d.stack || err.message;
-  plugins.fail(d.id, err, d.phase || 'renderer', !!d.fatal);
-});
-ipcMain.on('plugins:log', (e, d) => { if (d) plugins.log(d.id, d.level || 'info', d.text || ''); });
-ipcMain.on('plugins:storage', (e, { id, op, key, value }) => {
-  const file = path.join(plugins.dataRoot, String(id || '').replace(/[^a-z0-9._-]/gi, '_'), 'storage.json');
-  let o = {}; try { o = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) {}
-  if (op === 'set' || op === 'delete') {
-    if (op === 'set') o[key] = value; else delete o[key];
-    try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(o, null, 2)); } catch (err) {}
-    e.returnValue = true;
-  } else e.returnValue = op === 'all' ? o : (key in o ? o[key] : undefined);
-});
-
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

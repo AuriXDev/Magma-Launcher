@@ -2289,3 +2289,12 @@ body.no-anim .mgl-mlg-img{ transition:none; }
 #profile-note:empty { display:none; }
 #account-pop .account-title { overflow-wrap:anywhere; }
 #account-pop .account-head > div:last-child { min-width:0; }
+
+.plugin-review { margin-top:14px; padding:14px; border-radius:12px; border:1px solid #f4b74966; background:#f4b7490c; line-height:1.55; }
+.plugin-review b { color:#df9a28; }
+.plugin-review p,.plugin-copy { font-size:13px; line-height:1.6; margin:8px 0 14px; }
+.plugin-review details { background:var(--panel); border-radius:8px; border:1px solid var(--border); }
+.plugin-review summary { padding:10px; cursor:pointer; font-size:13px; }
+.plugin-links { max-height:26vh; overflow:auto; padding:0 10px 6px; user-select:text; }
+.plugin-links code { display:block; padding:7px 0; border-top:1px solid var(--border); font-size:12px; overflow-wrap:anywhere; unicode-bidi:isolate; }
+.plugin-copy { white-space:pre-wrap; overflow-wrap:anywhere; }

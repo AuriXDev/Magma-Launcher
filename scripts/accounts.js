@@ -13,14 +13,14 @@ class Accounts {
     this.pending = new Map();
     this.status = new Map();
     const first = { id: randomUUID(), provider: 'local', name: settings.get('username') || 'Player_MGL' };
-    this.data = { active: first.id, profiles: [first], bindings: {} };
+    this.data = { active: first.id, profiles: [first] };
     if (fs.existsSync(this.file)) {
       try {
         const data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-        if (!data.profiles.some(p => p.id === data.active) || !data.bindings ||
+        if (!data.profiles.some(p => p.id === data.active) ||
             !data.profiles.every(p => typeof p.name === 'string' && ['local','ely'].includes(p.provider)))
           throw new Error();
-        this.data = data;
+        this.data = { active: data.active, profiles: data.profiles };
       } catch { this.damaged = true; }
     }
     if (!this.damaged) this.sync();
@@ -44,8 +44,8 @@ class Accounts {
     this.sync();
   }
   snapshot() {
-    const { active, bindings, profiles } = this.data;
-    return { active, bindings: { ...bindings }, damaged: !!this.damaged,
+    const { active, profiles } = this.data;
+    return { active, damaged: !!this.damaged,
       profiles: profiles.map(({ id, name, provider }) => ({ id, name, provider, status: this.status.get(id) })) };
   }
   select(id) {
@@ -72,23 +72,22 @@ class Accounts {
     const profiles = this.data.profiles.filter(p => p.id !== id);
     const local = profiles.find(p => p.provider === 'local');
     if (!local) throw new Error('Оставьте хотя бы один локальный профиль');
-    const bindings = Object.fromEntries(Object.entries(this.data.bindings).filter(([, value]) => value !== id));
-    this.save({ profiles, bindings, active: this.data.active === id ? local.id : this.data.active });
+    this.save({ profiles, active: this.data.active === id ? local.id : this.data.active });
     this.status.delete(id);
   }
-  bind(instance, id) {
-    if (!instance || (id && !this.find(id))) throw new Error('Сборка или профиль не найдены');
-    const bindings = { ...this.data.bindings, [instance]: id };
-    if (!id) delete bindings[instance];
-    this.save({ ...this.data, bindings });
-  }
-  launchName(instance) {
+  async gameProfile() {
     if (this.damaged) throw new Error('Файл accounts.json повреждён. Исходный файл сохранён.');
-    const id = instance && Object.hasOwn(this.data.bindings, instance) ? this.data.bindings[instance] : this.data.active;
-    const profile = this.find(id);
-    if (!profile) throw new Error('Профиль не найден');
-    if (profile.provider !== 'local') throw new Error('Alpha 1 поддерживает вход в Ely.by. Для запуска игры выберите локальный профиль.');
-    return profile.name;
+    const { id, provider, name } = this.find();
+    if (provider === 'local') return { name };
+    await this.refresh(id, true);
+    if (this.data.active !== id) throw new Error('Аккаунт изменился. Повторите запуск.');
+    if (this.status.get(id) !== 'ready') throw new Error(this.status.get(id) === 'expired'
+      ? 'Сессия Ely.by истекла. Войдите снова.' : 'Не удалось подтвердить вход в Ely.by. Проверьте подключение.');
+    const p = this.find();
+    this.checkStorage();
+    const session = JSON.parse(this.storage.decryptString(Buffer.from(p.sealed, 'base64')));
+    if (!session.access || !(session.expires > Date.now())) throw new Error('Сессия Ely.by истекла. Войдите снова.');
+    return { name: p.name, uuid: id.slice(4).replace(/-/g, ''), access: session.access };
   }
   checkStorage() {
     if (!this.storage.isEncryptionAvailable() || this.storage.getSelectedStorageBackend?.() === 'basic_text')

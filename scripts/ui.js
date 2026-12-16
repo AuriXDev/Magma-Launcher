@@ -52,7 +52,7 @@
 
   const NEWS_URL = 'https://gist.githubusercontent.com/AuriXDev/664e23438029adb3993d89fa2213dbfe/raw/data.json';
   const NEWS_REFRESH_MS = 20 * 60 * 1000;
-  const LAUNCHER_VERSION = '2.1.0-alpha.1';
+  const LAUNCHER_VERSION = '2.1.0-alpha.2';
   let _newsItems = [];
   let _newsLoaded = false;
   let _remoteMeta = { latestVersion: null, updateRepo: null };
@@ -7106,7 +7106,7 @@
     set('profile-login', loginPending ? 'Отменить вход' : 'Войти через Ely.by');
     set('profile-note', accountState?.damaged ? 'Файл accounts.json повреждён. Исходный файл сохранён.' :
       loginPending ? 'Завершите вход в браузере.' : active?.provider === 'ely'
-        ? 'Alpha 1 поддерживает вход в Ely.by. Для запуска игры выберите локальный профиль.' : '');
+        ? 'Этот профиль используется для всех версий и сборок.' : '');
     for (const field of document.querySelectorAll('#launch-user, #set-username')) {
       field.value = name;
       field.readOnly = active?.provider === 'ely';
@@ -7180,7 +7180,7 @@
       if (action === 'remove') {
         pop.classList.add('hidden');
         const name = accountState.profiles.find(p => p.id === id).name;
-        if (!await confirmDialog({ title: 'Удалить профиль', message: name + ' — удалить с этого устройства? Сборки с этим профилем перейдут на активный аккаунт.', okText: 'Удалить', danger: true })) return;
+        if (!await confirmDialog({ title: 'Удалить профиль', message: name + ' — удалить с этого устройства?', okText: 'Удалить', danger: true })) return;
       }
       if (action === 'refresh' || action === 'remove') faces.delete(id);
       await accountCommand(action, id);
