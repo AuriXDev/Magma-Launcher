@@ -704,8 +704,7 @@
     if (isRunning(p)) { ipc.invoke('mc:stop', 'inst:' + p.id); toast('Останавливаю: ' + p.name); return; }
     if (!p.ready) { toast('Сначала восстановите версию сборки'); return; }
     toast('Запуск «' + p.name + '»…');
-    const user = (D.settings && D.settings.username) || 'Player';
-    const r = await ipc.invoke('mc:launch', { instance: p.id, username: user });
+    const r = await ipc.invoke('mc:launch', { instance: p.id });
     if (r && r.ok) setTimeout(() => loadPacks().then(rerender), 800);
   }
   async function repairPack(id) {

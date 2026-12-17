@@ -145,6 +145,16 @@
     const impl = fs ? node : web;
 
     return {
+      readWardrobe() {
+        const data = fs ? node._meta().wardrobe : JSON.parse(localStorage.getItem(LS + '.wardrobe') || 'null');
+        const result = {};
+        for (const k of ['looks','history','collections']) result[k] = Array.isArray(data?.[k]) ? data[k] : [];
+        return result;
+      },
+      saveWardrobe(wardrobe) {
+        if (fs) node._writeMeta({ wardrobe });
+        else localStorage.setItem(LS + '.wardrobe', JSON.stringify(wardrobe));
+      },
       isReal: !!fs,
       folder: () => impl.folder(),
       list() {
@@ -193,6 +203,14 @@
       async addFromFile(file) { return this.addFromBlob(file, file.name.replace(/\.[^.]+$/, '')); },
       async addFromBase64(b64, base) { return this.addFromBlob(new Blob([b64ToAb(b64)], { type: 'image/png' }), base); },
       async addFromBlob(file, base) {
+        if (file.size > 4194304) throw new Error('PNG больше 4 МБ');
+        const header = new DataView(await file.slice(0, 24).arrayBuffer());
+        if (header.byteLength < 24 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a)
+          throw new Error('Нужен файл PNG');
+        const w = header.getUint32(16), h = header.getUint32(20);
+        const valid = sub === 'skin' ? w >= 64 && w % 64 === 0 && (w === h || w === h * 2)
+          : w === h * 2 || w * 17 === h * 22 || w * 11 === h * 23;
+        if (!valid || w > 1024 || h > 1024) throw new Error(sub === 'skin' ? 'Нужен скин 64×64 или 64×32' : 'Нужен плащ 64×32');
         const { arrayBuffer, dataUrl, width, height } = await readFile(file);
         const entry = fs ? impl.save(base, arrayBuffer) : impl.save(base, arrayBuffer, dataUrl);
         return { entry, width, height };
@@ -200,7 +218,7 @@
       async ensureDefault(assetUrl, asName) {
         if (impl.list().length) return;
         try {
-          const ab = await (await fetch(assetUrl)).arrayBuffer();
+          const ab = fs ? fs.readFileSync(url.fileURLToPath(new URL(assetUrl, location.href))) : await (await fetch(assetUrl)).arrayBuffer();
           if (fs) impl.save(asName, ab);
           else {
             const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(new Blob([ab], { type: 'image/png' })); });

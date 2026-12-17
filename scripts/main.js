@@ -15,6 +15,36 @@ const DiscordPresence = require('./discord-presence');
 
 let mainWindow = null;
 const settings = new LauncherSettings();
+const Accounts = require('./accounts');
+const accounts = new Accounts(settings, require('electron').safeStorage);
+ipcMain.handle('accounts', async (event, action, value) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
+    return { error: 'Доступ запрещён' };
+  try {
+    switch (action) {
+      case 'get': break;
+      case 'local': accounts.local(value); break;
+      case 'rename': accounts.local(value, true); break;
+      case 'select': accounts.select(value); break;
+      case 'remove': accounts.remove(value); break;
+      case 'login': await accounts.login(url => shell.openExternal(url)); break;
+      case 'cancel': accounts.controller?.abort(); break;
+      case 'refresh': await accounts.refresh(value, true); break;
+      case 'skin': {
+        const p = accounts.find(value);
+        return p?.provider === 'ely' ? require('./ely').skin(p.name).catch(() => null) : null;
+      }
+      default: throw new Error('Неизвестное действие');
+    }
+    return accounts.snapshot();
+  } catch (error) { return { error: error.message }; }
+});
+async function refreshAccounts() {
+  const before = JSON.stringify(accounts.snapshot());
+  await Promise.all(accounts.data.profiles.filter(p => p.provider === 'ely').map(p => accounts.refresh(p.id)));
+  if (before !== JSON.stringify(accounts.snapshot())) sendRenderer('accounts:changed', accounts.snapshot());
+}
+app.on('will-quit', () => accounts.controller?.abort());
 const discord = new DiscordPresence((address, dir) =>
   parseServersDat(dir).find(s => normIp(s.ip) === address)?.name);
 function syncDiscord() { discord.enable(settings.get('discordPresence') !== false); }
@@ -61,8 +91,7 @@ function minecraftDir() {
 let manager = new MinecraftManager(minecraftDir());
 
 const plugins = new PluginHost({
-  settings, electron: require('electron'),
-  getWindow: () => mainWindow, getManager: () => manager, minecraftDir: () => minecraftDir(),
+  settings,
   sendRenderer: (ch, payload) => sendRenderer(ch, payload),
   launcherVersion: app.getVersion()
 });
@@ -73,7 +102,7 @@ const instances = require('./instances')({
   httpsJson: (u) => httpsJson(u), downloadFile: (u, d, p) => downloadFile(u, d, p),
   mlInstall: (...a) => mlInstall(...a), describeInstalled: () => describeInstalled(), detectLoaderVersion: (f, l) => detectLoaderVersion(f, l),
   MinecraftManager, versionDirNames: () => versionDirNames(), removeNewVersionDirs: (b, m) => removeNewVersionDirs(b, m), versionDirMatcher: (mc) => versionDirMatcher(mc),
-  httpsPost: (u, b) => httpsPost(u, b), readLevelDat: (buf) => readLevelDat(buf)
+  httpsPost: (u, b) => httpsPost(u, b), readLevelDat: (buf) => readLevelDat(buf), installModrinth
 });
 
 // level.dat мира (gzip NBT) → название, режим, время последней игры
@@ -154,7 +183,7 @@ function parseServersDat(dir = minecraftDir()) {
     if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf);
     const root = readNbtRoot(buf);
     const list = (root && root.servers) || [];
-    return list.map(s => ({ name: s.name || s.ip || 'Сервер', ip: s.ip || '' }));
+    return list.map(s => ({ name: s.name || s.ip || 'Сервер', ip: s.ip || '', magma: s.name === 'Magma Fun' && normIp(s.ip) === normIp(settings.get('magmaFunIp')) }));
   } catch (e) { return []; }
 }
 
@@ -300,6 +329,35 @@ function datAddServer(name, ip) {
   writeServersDatTyped(d);
   return true;
 }
+function syncMagmaFun(address) {
+  const ip = typeof address === 'string' ? address.trim() : '';
+  if (!/^(?:[\w-]+\.)+[\w-]+(?::\d{1,5})?$/.test(ip) || (ip.includes(':') && !(+ip.split(':')[1] >= 1 && +ip.split(':')[1] <= 65535))) return false;
+  const d = readServersDatTyped(), list = datServersList(d);
+  const old = settings.get('magmaFunIp');
+  const prior = old && list.items.find(c => datStr(c,'name') === 'Magma Fun' && normIp(datStr(c,'ip')) === normIp(old));
+  let row = list.items.find(c => normIp(datStr(c,'ip')) === normIp(ip));
+  if (!row) {
+    row = prior || [];
+    if (!prior) list.items.unshift(row);
+  } else if (prior && prior !== row) list.items.splice(list.items.indexOf(prior), 1);
+  list.et = 10;
+  const icon = nativeImage.createFromPath(path.join(__dirname,'..','assets','images','logo.jpg')).resize({width:64,height:64}).toPNG().toString('base64');
+  let changed = !!prior && row !== prior;
+  for (const [key,value] of Object.entries({name:'Magma Fun', ip, icon})) {
+    if (datStr(row,key) === value) continue;
+    const field = row.find(([k]) => k === key);
+    if (field) field[1] = { t:8, v:value };
+    else row.push([key,{ t:8, v:value }]);
+    changed = true;
+  }
+  if (changed) writeServersDatTyped(d);
+  if (old !== ip) { settings.update({magmaFunIp:ip}); settings.save(); }
+  return changed;
+}
+ipcMain.handle('srv:syncMagmaFun', (event, ip) => {
+  if (event.sender !== mainWindow?.webContents) return false;
+  return syncMagmaFun(ip);
+});
 function datRemoveServer(ip) {
   const file = serversDatFile();
   if (!fs.existsSync(file)) return false;
@@ -664,7 +722,16 @@ ipcMain.on('open-url', (e, url) => { if (/^https?:\/\//.test(url)) shell.openExt
 ipcMain.handle('mc:getInstalled', () => { const r = describeInstalled(); console.log('[MGL2] mc:getInstalled ->', r.map(x => x.folder).join(', ')); return r; });
 ipcMain.handle('mc:getServers', () => parseServersDat());
 ipcMain.handle('srv:listCustom', () => settings.get('customServers') || []);
-ipcMain.handle('srv:listManaged', () => settings.get('managedServers') || []);
+function serverAuth(props) {
+  if (props['mgl-auth'] === 'ely') return 'ely';
+  return props['online-mode'] === 'false' ? 'local' : 'official';
+}
+function authProps(mode, version) {
+  if (!['local','official','ely'].includes(mode)) throw new Error('Неизвестный способ входа');
+  if (mode === 'ely' && /^1\.(?:[0-6](?:\.|$)|7(?:$|\.[01]$))/.test(version)) throw new Error('Для Ely.by нужен Minecraft 1.7.2 или новее');
+  return { 'mgl-auth': mode, 'online-mode': String(mode !== 'local'), 'enforce-secure-profile': String(mode === 'official') };
+}
+ipcMain.handle('srv:listManaged', () => (settings.get('managedServers') || []).map(s => ({...s, authMode:serverAuth(readServerProps(s.id))})));
 
 ipcMain.handle('srv:addCustom', (e, { name, ip }) => {
   const list = settings.get('customServers') || [];
@@ -709,7 +776,7 @@ ipcMain.handle('srv:removeManaged', (e, id) => {
 
 const serverCores = require('./server-cores')({ httpsJson, downloadFile });
 const serverInternet = require('./server-internet');
-ipcMain.handle('srv:createManaged', async (e, { name, mcVersion, memory, core = 'vanilla', requestId } = {}) => {
+ipcMain.handle('srv:createManaged', async (e, { name, mcVersion, memory, core = 'vanilla', authMode = 'local', requestId } = {}) => {
   name = typeof name === 'string' ? name.trim() : '';
   if (!name || !mcVersion) return { ok: false, error: 'Нужны имя и версия' };
   const id = 'mgl_' + randomUUID();
@@ -717,6 +784,7 @@ ipcMain.handle('srv:createManaged', async (e, { name, mcVersion, memory, core = 
   const send = (progress, status) => sendRenderer('srv:createProgress', { id, requestId, progress, status });
   try {
     fs.mkdirSync(dir, { recursive: true });
+    const auth = authProps(authMode, mcVersion);
     const installed = await serverCores.install({
       core, mcVersion, dir, send, fallbackJavaMajor: serverJavaMajor(mcVersion),
       getJava: (major, onProgress) => resolveServerJava(major, null, onProgress)
@@ -725,15 +793,16 @@ ipcMain.handle('srv:createManaged', async (e, { name, mcVersion, memory, core = 
     fs.writeFileSync(path.join(dir, 'eula.txt'), '# EULA accepted via MGL2\neula=true\n');
     if (!fs.existsSync(path.join(dir, 'server.properties'))) {
       fs.writeFileSync(path.join(dir, 'server.properties'),
-        `motd=${encodePropValue(name)}\nserver-port=25565\nmax-players=20\nonline-mode=false\n`);
+        `motd=${encodePropValue(name)}\nserver-port=25565\nmax-players=20\n`);
     }
     const list = settings.get('managedServers') || [];
+    writeProps(id, auth);
     const entry = { id, name, mcVersion, memory: memory || 1024, createdAt: Date.now(), dir, ...installed };
     settings.update({ managedServers: list.concat(entry) });
     try { settings.save({ throwOnError: true }); }
     catch (err) { settings.update({ managedServers: list }); throw err; }
     send(100, 'Готово!');
-    return { ok: true, entry };
+    return { ok: true, entry: { ...entry, authMode } };
   } catch (err) {
     send(0, 'Ошибка: ' + err.message);
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
@@ -827,6 +896,7 @@ async function resolveServerJava(major, javaPath, onProgress) {
 }
 async function startManagedServer(id) {
   if (serverNetworkCleanup.has(id)) await serverNetworkCleanup.get(id);
+  if (changingAuth.has(id)) return { ok:false, error:'Идёт резервное копирование' };
   const entry = managedEntry(id);
   if (!entry) return { ok: false, error: 'Сервер не найден' };
   if (serverProcs.has(id)) return { ok: false, error: 'Сервер уже запущен' };
@@ -842,12 +912,19 @@ async function startManagedServer(id) {
     srvLog(id, `Подготовка Java ${major}…`, 'system');
     const java = await resolveServerJava(major, entry.javaPath, (progress, status) =>
       sendRenderer('java:installProgress', { major, progress, status }));
+    const startProps = readServerProps(id);
+    const mode = serverAuth(startProps);
+    if (mode === 'ely' && startProps['online-mode'] !== 'true') throw new Error('Для Ely.by включите online-mode в server.properties');
+    const auth = [];
+    if (mode === 'ely') {
+      srvLog(id, 'Проверка authlib-injector для Ely.by…', 'system');
+      auth.push('-javaagent:' + await require('./ely-agent').ensureAgent(settings.dir) + '=ely.by');
+    }
     const mem = entry.memory || 1024;
     const args = [`-Xmx${mem}M`, `-Xms${Math.min(mem, 512)}M`]
-      .concat(MinecraftManager.splitArgs(entry.jvmArgs || ''), targetArgs);
+      .concat(auth, MinecraftManager.splitArgs(entry.jvmArgs || ''), targetArgs);
     srvLog(id, `> ${path.basename(java)} ${args.join(' ')}`, 'system');
     if (serverProcs.get(id) !== proc) return { ok: false, error: 'Запуск отменён' };
-    const startProps = readServerProps(id);
     const child = spawn(java, args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     proc.child = child;
     srvState(id, 'starting');
@@ -959,33 +1036,56 @@ ipcMain.handle('srv:info', (e, id) => {
 });
 ipcMain.handle('srv:readProps', (e, id) => {
   const file = path.join(managedDir(id), 'server.properties');
-  return { exists: fs.existsSync(file), props: readServerProps(id) };
+  const props = readServerProps(id);
+  return { exists: fs.existsSync(file), props, authMode: serverAuth(props) };
 });
-ipcMain.handle('srv:writeProps', (e, { id, props }) => {
+const changingAuth = new Set();
+ipcMain.handle('srv:writeProps', async (e, { id, props, authMode }) => {
+  const srv = managedEntry(id);
+  if (!srv) return { ok:false, error:'Сервер не найден' };
+  if (changingAuth.has(id)) return { ok:false, error:'Идёт резервное копирование' };
   try {
-    if (!managedEntry(id)) return { ok: false, error: 'Сервер не найден' };
+    const current = serverAuth(readServerProps(id));
+    const updates = { ...props };
+    delete updates['online-mode'];
+    delete updates['mgl-auth'];
+    if (current === 'ely') delete updates['enforce-secure-profile'];
+    if (authMode && authMode !== current) {
+      if (serverProcs.has(id)) throw new Error('Перед сменой авторизации остановите сервер');
+      Object.assign(updates, authProps(authMode, srv.mcVersion));
+      changingAuth.add(id);
+      await extras.backupServer(id);
+    }
+    writeProps(id, updates);
+    return { ok: true, restartNeeded: serverProcs.has(id) };
+  } catch (err) { return { ok: false, error: err.message }; }
+  finally { changingAuth.delete(id); }
+});
+function writeProps(id, props) {
     const file = path.join(managedDir(id), 'server.properties');
     const clean = (v) => encodePropValue(String(v == null ? '' : v).replace(/[\r\n]+/g, ' '));
-    const pending = {};
+    const pending = Object.create(null);
     Object.entries(props || {}).forEach(([k, v]) => {
       if (/^[A-Za-z0-9._-]+$/.test(k)) pending[k] = clean(v);
     });
     const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/) : ['#Minecraft server properties'];
-    const out = lines.map(l => {
+    const replaced = new Set();
+    const out = lines.flatMap(l => {
       const m = l.match(/^([^#=\s][^=]*)=(.*)$/);
       if (!m) return l;
       const k = m[1].trim();
+      if (replaced.has(k)) return [];
       if (!(k in pending)) return l;
+      replaced.add(k);
       const v = pending[k];
       delete pending[k];
       return `${k}=${v}`;
     });
     while (out.length && out[out.length - 1] === '') out.pop();
     Object.entries(pending).forEach(([k, v]) => out.push(`${k}=${v}`));
-    fs.writeFileSync(file, out.join('\n') + '\n');
-    return { ok: true, restartNeeded: serverProcs.has(id) };
-  } catch (err) { return { ok: false, error: err.message }; }
-});
+    fs.writeFileSync(file + '.tmp', out.join('\n') + '\n');
+    fs.renameSync(file + '.tmp', file);
+}
 ipcMain.handle('srv:updateManaged', (e, { id, patch }) => {
   const list = settings.get('managedServers') || [];
   const it = list.find(s => s.id === id);
@@ -1114,6 +1214,19 @@ ipcMain.handle('fetch-json', async (e, url) => {
 });
 
 const isPng = (b) => b && b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47;
+ipcMain.handle('wardrobe:save', async (event, { name, data }) => {
+  if (event.sender !== mainWindow?.webContents || !Buffer.isBuffer(data) && !(data instanceof Uint8Array)) return { error: 'Ошибка PNG' };
+  const bytes = Buffer.from(data);
+  if (bytes.length > 24 * 1024 * 1024 || !isPng(bytes)) return { error: 'Ошибка PNG' };
+  const r = await dialog.showSaveDialog(mainWindow, {
+    title: 'Сохранить PNG', defaultPath: path.basename(String(name || 'MGL.png')),
+    filters: [{ name: 'PNG', extensions: ['png'] }]
+  });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  try { await fs.promises.writeFile(r.filePath, bytes); return { ok: true }; }
+  catch { return { error: 'Не удалось сохранить PNG' }; }
+});
+
 ipcMain.handle('skin:fetch', async (e, { mode, value } = {}) => {
   try {
     value = String(value || '').trim();
@@ -1123,6 +1236,15 @@ ipcMain.handle('skin:fetch', async (e, { mode, value } = {}) => {
       if (!isPng(buf)) return { ok: false, error: 'По ссылке не PNG-изображение' };
       const name = decodeURIComponent((value.split(/[?#]/)[0].split('/').pop() || 'skin')).replace(/\.png$/i, '') || 'skin';
       return { ok: true, data: buf.toString('base64'), name };
+    }
+    if (mode === 'ely' || mode === 'elyCape') {
+      if (!/^[a-z0-9_-]{1,32}$/i.test(value)) return { ok: false, error: 'Проверьте никнейм' };
+      const url = 'https://skinsystem.ely.by/' + (mode === 'ely' ? 'skins/' : 'cloaks/') + encodeURIComponent(value) + '.png';
+      const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+      if (!r.ok) return { ok: false, error: r.status === 404 ? 'Текстура не найдена' : 'Ely.by · HTTP ' + r.status };
+      const bytes = Buffer.from(await r.arrayBuffer());
+      if (bytes.length > 4194304 || !isPng(bytes)) return { ok: false, error: 'Ошибка PNG' };
+      return { ok: true, data: bytes.toString('base64'), name: value };
     }
     if (mode === 'nick') {
       if (!/^[A-Za-z0-9_]{2,16}$/.test(value)) return { ok: false, error: 'Ник: 2–16 символов, латиница, цифры, _' };
@@ -1443,7 +1565,8 @@ function findInstalledProject(idx, projectId, dir) {
   return null;
 }
 
-ipcMain.handle('modrinth:install', async (e, params) => {
+ipcMain.handle('modrinth:install', (e, params) => installModrinth(params));
+async function installModrinth(params) {
   const p = params || {};
   const progressSlug = p.slug;
   try {
@@ -1472,7 +1595,8 @@ ipcMain.handle('modrinth:install', async (e, params) => {
       const url = `${MODRINTH_API}/project/${encodeURIComponent(ref)}/version` + (parts.length ? '?' + parts.join('&') : '');
       const list = await httpsJson(url);
       if (!list || !list.length) return null;
-      return list.find(v => v.version_type === 'release') || list[0];
+      const options = p.autoFabric ? list.filter(v => v.loaders?.includes('fabric') && v.game_versions?.includes(p.gameVersion)) : list;
+      return options.find(v => v.version_type === 'release') || options[0];
     };
 
     const installOne = async (ref, ctx) => {
@@ -1495,12 +1619,17 @@ ipcMain.handle('modrinth:install', async (e, params) => {
         const primary = (v.files || []).find(f => f.primary) || (v.files || [])[0];
         if (!primary || !primary.url) throw new Error(`У версии «${title}» нет файла для скачивания`);
         const safeName = String(primary.filename || (slug + '.jar')).replace(/[/\\?%*:|"<>]/g, '_');
+        if (p.autoFabric && (!/\.jar$/i.test(safeName) || !primary.hashes?.sha512)) throw new Error('Не удалось проверить файл Fabric API');
         const dest = path.join(dir, safeName);
         const label = ctx.isRoot ? slug : slug;
         send(label, 5, 'Скачивание…');
         await downloadFile(primary.url, dest, (done, total) => {
           if (total) send(label, 5 + Math.floor((done / total) * 90), `${(done / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} МБ`);
         });
+        if (p.autoFabric && primary.hashes?.sha512 && require('crypto').createHash('sha512').update(fs.readFileSync(dest)).digest('hex') !== primary.hashes.sha512) {
+          fs.unlinkSync(dest);
+          throw new Error('Контрольная сумма файла не совпала');
+        }
         send(label, 100, 'Готово');
         if (existing && existing.filename !== safeName) {
           try { fs.unlinkSync(existing.path); } catch (err) {}
@@ -1543,10 +1672,11 @@ ipcMain.handle('modrinth:install', async (e, params) => {
     if (!rootVer) throw new Error('Версия не найдена');
     return { ok: true, projectType, ...result };
   } catch (err) {
+    if (p.autoFabric && MinecraftManager.isCancelled(err)) throw err;
     sendRenderer('modrinth:installProgress', { slug: progressSlug, progress: 0, status: 'Ошибка: ' + err.message });
     return { ok: false, error: err.message };
   }
-});
+}
 
 ipcMain.handle('modrinth:listInstalled', (e, arg) => {
   try {
@@ -2118,7 +2248,7 @@ ipcMain.handle('sys:info', () => {
   };
 });
 ipcMain.handle('settings:reset', () => {
-  const keep = { userId: settings.get('userId'), minecraftDir: settings.get('minecraftDir'), customServers: settings.get('customServers'), managedServers: settings.get('managedServers'), pluginsEnabled: settings.get('pluginsEnabled'), plugins: settings.get('plugins') };
+  const keep = { username: accounts.find().name, userId: settings.get('userId'), minecraftDir: settings.get('minecraftDir'), customServers: settings.get('customServers'), managedServers: settings.get('managedServers'), pluginsEnabled: settings.get('pluginsEnabled'), plugins: settings.get('plugins') };
   settings.data = { ...settings.defaults, ...keep };
   settings.save();
   applyLanguage();
@@ -2145,7 +2275,7 @@ ipcMain.handle('settings:import', async () => {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Неверный формат файла');
     const clean = {};
     Object.keys(settings.defaults).concat(Object.keys(data)).forEach(k => {
-      if (k === 'userId' || !(k in data)) return;
+      if (['userId', 'username', 'mglAuth'].includes(k) || !(k in data)) return;
       if (/^[A-Za-z0-9_]+$/.test(k)) clean[k] = data[k];
     });
     settings.update(clean);
@@ -2157,6 +2287,7 @@ ipcMain.handle('settings:import', async () => {
 });
 ipcMain.handle('settings:get', () => settings.getAll());
 ipcMain.handle('settings:save', (e, patch) => {
+  if (patch) { delete patch.mglAuth; delete patch.username; }
   settings.update(patch || {}); settings.save();
   if (patch && 'language' in patch) { applyLanguage(); updateTray(); }
   if (patch && ('discordPresence' in patch || 'language' in patch)) syncDiscord();
@@ -2248,7 +2379,7 @@ function buildLaunchOptions(override) {
 }
 
 ipcMain.handle('mc:launch', async (e, args) => {
-  let { folder, username, memoryMax, quickPlay, instance } = args || {};
+  let { folder, memoryMax, quickPlay, instance } = args || {};
   const send = (progress, status) => sendRenderer('mc:progress', { progress, status });
   // instance - id сборки: своя папка игры (gameDir) и ключ процесса inst:<id>; версия берётся из instance.json
   let inst = null;
@@ -2265,6 +2396,20 @@ ipcMain.handle('mc:launch', async (e, args) => {
   const gameDir = inst ? instances.dirOf(inst.id) : null;
   try {
     const profile = inst && inst.loader && inst.mc ? inst : instanceInfo(folder);
+    const activeId = accounts.data.active;
+    const isEly = accounts.find().provider === 'ely';
+    let agent;
+    if (isEly) {
+      const version = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(profile.mc || folder);
+      if (version && (+version[1] < 1 || (+version[1] === 1 && (+version[2] < 7 || (+version[2] === 7 && +(version[3] || 0) < 2)))))
+        throw new Error('Для Ely.by нужна версия Minecraft 1.7.2 или новее.');
+      send(2, 'Проверка authlib-injector…');
+      agent = await require('./ely-agent').ensureAgent(settings.dir);
+    }
+    send(4, 'Проверка профиля…');
+    const identity = await accounts.gameProfile().finally(() => sendRenderer('accounts:changed', accounts.snapshot()));
+    if (activeId !== accounts.data.active) throw new Error('Аккаунт изменился. Повторите запуск.');
+    const name = identity.name;
     send(5, 'Поиск Java…');
     const major = manager.javaMajorFor(folder);
     const perInst = (inst && inst.javaPath) || (settings.get('instanceJava') || {})[folder];
@@ -2280,8 +2425,19 @@ ipcMain.handle('mc:launch', async (e, args) => {
     }
     console.log('[MGL2] java:', javaPath, '(требуется Java', major, ')');
     const mem = (inst && inst.memory) || memoryMax || settings.get('memoryMax') || 2048;
-    const name = username || settings.get('username');
-    if (settings.get('useMglSc')) {
+    if (isEly) {
+      send(10, 'Профиль Ely.by…');
+      // The local skin provider must not override the authenticated skin.
+      if (settings.get('useMglSc')) {
+        const dir = contentDirFor('mod', gameDir);
+        for (const mod of mglBundled()) {
+          const file = path.join(dir, mod.file);
+          if (!fs.existsSync(file)) continue;
+          if (fs.existsSync(file + '.disabled')) throw new Error('Проверьте дубликаты MGL S&C в папке mods');
+          fs.renameSync(file, file + '.disabled');
+        }
+      }
+    } else if (settings.get('useMglSc')) {
       send(10, 'MGL S&C…');
       try {
         const r = mglApplyForLaunch(profile, gameDir);
@@ -2301,14 +2457,12 @@ ipcMain.handle('mc:launch', async (e, args) => {
       try { await extras.backupWorlds(gameDir || minecraftDir()); } catch (err) { console.warn('[MGL2] backup', err.message); }
     }
     send(12, 'Подготовка скина/плаща…');
-    const applied = applyActiveSkinCape(name, gameDir);
+    const applied = isEly ? {} : applyActiveSkinCape(name, gameDir);
     if (applied.skin || applied.cape) {
       console.log('[MGL2] applied', applied);
     }
     const launch = buildLaunchOptions({ quickPlay: quickPlay && quickPlay.type && quickPlay.value ? quickPlay : null, inst });
-    const ctx = { folder, instance: inst, gameDir: gameDir || minecraftDir(), username: name, memoryMax: mem, javaPath, launch, cancelled: null, cancel(reason) { this.cancelled = reason || 'Запуск отменён плагином'; } };
-    await plugins.emit('launch:before', ctx);
-    if (ctx.cancelled) throw new Error(ctx.cancelled);
+    if (activeId !== accounts.data.active) throw new Error('Аккаунт изменился. Повторите запуск.');
     if (launch.quickPlay && launch.quickPlay.type === 'multiplayer') {
       const hist = (settings.get('serverHistory') || []).filter(h => h.ip !== launch.quickPlay.value);
       hist.unshift({ name: (quickPlay && quickPlay.name) || launch.quickPlay.value, ip: launch.quickPlay.value, ts: Date.now() });
@@ -2318,17 +2472,15 @@ ipcMain.handle('mc:launch', async (e, args) => {
     userStopped.delete(key);
     crashReporter.note(`Запуск ${key} · ${folder} · Java ${major} (${javaPath}) · ${mem} МБ`);
     await manager.launchInstalled(folder, {
-      username: ctx.username,
-      memoryMax: ctx.memoryMax,
-      javaPath: ctx.javaPath,
-      launch: ctx.launch,
+      username: name, memoryMax: mem, javaPath, launch,
+      auth: isEly ? { access: identity.access, uuid: identity.uuid, agent } : null,
       gameDir: gameDir || undefined, key,
       onAssetsProgress: (d) => sendRenderer('assets:progress', d),
       onProgress: send,
       onSpawn: startedAt => {
         discord.start(key, {
           mc: profile.mc || folder, loader: profile.loader, name: inst?.name,
-          quickPlay: ctx.launch?.quickPlay, startedAt, gameDir: ctx.gameDir
+          quickPlay: launch.quickPlay, startedAt, gameDir: gameDir || minecraftDir()
         });
         sendRenderer('mc:spawn', { folder: key });
       },
@@ -2336,7 +2488,7 @@ ipcMain.handle('mc:launch', async (e, args) => {
         discord.log(key, entry.line);
         crashReporter.gameLine(key, entry);
         sendRenderer('mc:log', entry);
-        plugins.emitSync('game:log', entry);
+
       },
       onExit: (info) => {
         discord.exit(key);
@@ -2351,23 +2503,23 @@ ipcMain.handle('mc:launch', async (e, args) => {
         settings.save();
         if (inst) instances.recordPlay(inst.id, addSec);
         sendRenderer('mc:exit', { ...info, playtimeSeconds: totalSec });
-        plugins.emit('game:exit', { folder, ...info, version: folder, instance: inst && inst.id, playtimeSeconds: totalSec });
+
         if (settings.get('autoBackupWorlds') !== false) extras.backupWorlds(gameDir || minecraftDir()).catch(() => {});
         try { restoreWindowAfterGame(); } catch (e) { console.warn('[MGL2] restoreWindow', e.message); }
       }
     });
 
     // у сборок счётчики/время в instance.json, а «Продолжить играть» (lastVersion) - только для версий Библиотеки
-    if (inst) settings.update({ username: name, lastInstance: inst.id });
+    if (inst) settings.update({ lastInstance: inst.id });
     else {
       const counts = settings.get('launchCounts') || {};
       counts[folder] = (counts[folder] || 0) + 1;
-      settings.update({ launchCounts: counts, lastVersion: folder, username: name });
+      settings.update({ launchCounts: counts, lastVersion: folder });
     }
     settings.save();
 
     sendRenderer('mc:launched', { folder: key, version: folder, instance: inst && inst.id });
-    plugins.emit('launch:after', { folder, instance: inst && inst.id, username: ctx.username });
+
     applyWindowOnLaunch();
     return { ok: true };
   } catch (err) {
@@ -2555,14 +2707,17 @@ app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('com.magmalauncher.mgl2');
   applyLanguage();
   syncDiscord();
-  plugins.boot();
+  refreshAccounts();
+  setInterval(refreshAccounts, 60000).unref();
+  plugins.ready = require('quickjs-emscripten').getQuickJS().then(() => plugins.boot())
+    .catch(err => plugins.autoDisableSystem('Не удалось запустить изоляцию плагинов', { error: err.message }));
   createWindow();
   crashReporter.note(`Лаунчер ${app.getVersion()} запущен`);
   extras.startScheduler();
   setTimeout(() => { mglUpdateFromRepo().then(r => { if (r && r.ok && r.updated.length) { console.log('[MGL2] MGL S&C обновлён:', r.updated.join(', ')); sendRenderer('mglsc:updated', r); } }); }, 5000);
   setTimeout(() => { try { rotateGameLogs(); } catch (e) { console.warn('[MGL2] rotateGameLogs', e.message); } }, 8000);
 });
-app.on('will-quit', () => { discord.enable(false); plugins.emitSync('app:quit', {}); plugins.unloadAll(); plugins.clearLock(); });
+app.on('will-quit', () => { discord.enable(false); plugins.unloadAll(); plugins.clearLock(); });
 
 // ---------- отчёты о сбоях (scripts/crash-reporter.js) ----------
 ipcMain.on('crash:renderer', (e, d) => {
@@ -2706,10 +2861,10 @@ ipcMain.on('icons:migrate', (e, old) => {
 });
 
 const pluginsOk = (fn) => async (e, arg) => {
-  try { const r = await fn(arg); return { ok: true, ...(r || {}), state: plugins.describe() }; }
+  try { await plugins.ready; const r = await fn(arg); return { ok: true, ...(r || {}), state: plugins.describe() }; }
   catch (err) { return { ok: false, error: err.message, state: plugins.describe() }; }
 };
-ipcMain.handle('plugins:list', () => plugins.describe());
+ipcMain.handle('plugins:list', async () => { await plugins.ready; return plugins.describe(); });
 ipcMain.handle('plugins:setSystem', pluginsOk((on) => plugins.setSystem(!!on)));
 ipcMain.handle('plugins:setEnabled', pluginsOk(({ id, enabled }) => plugins.setEnabled(id, enabled)));
 ipcMain.handle('plugins:reload', pluginsOk((id) => plugins.reload(id || null)));
@@ -2721,10 +2876,11 @@ ipcMain.handle('plugins:install', pluginsOk(async (kind) => {
     ? { title: 'Папка плагина (с plugin.json)', properties: ['openDirectory'] }
     : { title: 'Архив плагина', properties: ['openFile'], filters: [{ name: 'ZIP', extensions: ['zip'] }] });
   if (r.canceled || !r.filePaths.length) return { canceled: true };
-  const id = plugins.install(r.filePaths[0]);
-  plugins.setEnabled(id, true);
-  return { id };
+  return plugins.review(r.filePaths[0]);
 }));
+ipcMain.handle('plugins:confirm', pluginsOk(ticket => ({ id: plugins.install(ticket) })));
+ipcMain.on('plugins:cancel', (_, ticket) => plugins.cancel(ticket));
+ipcMain.handle('plugins:click', pluginsOk(({ id, index }) => plugins.click(id, index)));
 ipcMain.handle('plugins:readLog', (e, id) => ({
   text: plugins.tail(id ? `${id}.log` : 'plugins.log', 400),
   crashes: (() => { try { return fs.readdirSync(plugins.logsDir).filter(f => f.startsWith('crash-')).sort().reverse().slice(0, 30); } catch (err) { return []; } })()
@@ -2743,41 +2899,11 @@ ipcMain.on('plugins:open', (e, what) => {
   try { fs.mkdirSync(target, { recursive: true }); } catch (err) {}
   shell.openPath(target);
 });
-// Руководство по плагинам: свежая версия с GitHub (docs/PLUGINS.md), при ошибке сети - кэш, затем файл из папки лаунчера
-const PLUGINS_DOC_URL = `https://raw.githubusercontent.com/${UPDATE_REPO}/main/docs/PLUGINS.md`;
-ipcMain.handle('plugins:readDocs', async () => {
-  const cache = path.join(settings.dir, 'PLUGINS.cache.md');
-  try {
-    const text = (await netBuffer(PLUGINS_DOC_URL)).toString('utf8');
-    if (text.trim()) {
-      try { fs.mkdirSync(settings.dir, { recursive: true }); fs.writeFileSync(cache, text); } catch (e) {}
-      return text;
-    }
-  } catch (e) { console.warn('[MGL2] plugins:readDocs github', e.message); }
-  const cands = [
-    cache,
-    app.isPackaged && process.resourcesPath ? path.join(process.resourcesPath, 'PLUGINS.md') : null,
-    path.join(__dirname, '..', 'docs', 'PLUGINS.md')
-  ].filter(Boolean);
-  const f = cands.find(x => fs.existsSync(x));
-  try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch (e) { return ''; }
+// Руководство поставляется вместе с текущей версией API.
+ipcMain.handle('plugins:readDocs', () => {
+  const file = app.isPackaged ? path.join(process.resourcesPath, 'PLUGINS.md') : path.join(__dirname, '..', 'docs', 'PLUGINS.md');
+  try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
 });
 ipcMain.on('plugins:ready', (e, ids) => plugins.rendererReady(ids));
-ipcMain.on('plugins:fail', (e, d) => {
-  if (!d || !d.id) return;
-  const err = new Error(d.message || 'ошибка'); err.stack = d.stack || err.message;
-  plugins.fail(d.id, err, d.phase || 'renderer', !!d.fatal);
-});
-ipcMain.on('plugins:log', (e, d) => { if (d) plugins.log(d.id, d.level || 'info', d.text || ''); });
-ipcMain.on('plugins:storage', (e, { id, op, key, value }) => {
-  const file = path.join(plugins.dataRoot, String(id || '').replace(/[^a-z0-9._-]/gi, '_'), 'storage.json');
-  let o = {}; try { o = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) {}
-  if (op === 'set' || op === 'delete') {
-    if (op === 'set') o[key] = value; else delete o[key];
-    try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(o, null, 2)); } catch (err) {}
-    e.returnValue = true;
-  } else e.returnValue = op === 'all' ? o : (key in o ? o[key] : undefined);
-});
-
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

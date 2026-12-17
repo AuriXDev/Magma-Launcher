@@ -17,7 +17,7 @@ const LOADER_DEPS = { 'fabric-loader': 'fabric', 'quilt-loader': 'quilt', forge:
 module.exports = function createInstances(deps) {
   const { ipcMain, shell, getManager, minecraftDir, sendRenderer, httpsJson, downloadFile,
     mlInstall, describeInstalled, detectLoaderVersion, MinecraftManager, versionDirNames, removeNewVersionDirs,
-    versionDirMatcher, httpsPost, readLevelDat } = deps;
+    versionDirMatcher, httpsPost, readLevelDat, installModrinth } = deps;
 
   const root = () => path.join(minecraftDir(), 'instances');
   function dirOf(id) {
@@ -188,7 +188,16 @@ module.exports = function createInstances(deps) {
     if (loader !== 'vanilla' && !p.loaderVersion) return { ok: false, error: 'Не выбрана версия загрузчика' };
     const id = uniqueId(name);
     return runCreate(id, { name, mc: p.mc, loader, loaderVersion: p.loaderVersion || null, memory: p.memory || null },
-      async (dir, send) => ({ version: await ensureVersion(p.mc, loader, p.loaderVersion, send) }));
+      async (dir, send) => {
+        const version = await ensureVersion(p.mc, loader, p.loaderVersion, (pct, label) =>
+          send(loader === 'fabric' ? Math.floor(pct * .9) : pct, label));
+        if (loader === 'fabric') {
+          send(91, 'Установка Fabric API…');
+          const result = await installModrinth({ instance: id, autoFabric:true, slug: 'fabric-api', loader, gameVersion: p.mc });
+          if (!result.ok) throw new Error('Fabric API — ' + result.error);
+        }
+        return { version };
+      });
   });
 
   ipcMain.handle('inst:installModpack', async (e, p = {}) => {

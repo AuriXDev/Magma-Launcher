@@ -21,7 +21,7 @@ const readSettings = () => JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
 const node = require('child_process').execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim();
 fs.writeFileSync(settingsFile, JSON.stringify({
   language: 'ru', instanceJava: { '1.21.1': node }, autoBackupWorlds: false, noAnimations: true,
-  noSeasonal: true, noBackground: true, pluginsEnabled: false, trafficSaver: true
+  noSeasonal: true, noBackground: true, pluginsEnabled: true, trafficSaver: true
 }));
 const version = '1.21.1';
 const dir = path.join(tmp, '.minecraft', 'versions', version);
@@ -52,6 +52,26 @@ app.on('browser-window-created', (_, win) => {
     if (level >= 3 && !msg.includes('ERR_NAME_NOT_RESOLVED')) console.error(msg);
   });
 });
+// Mock the provider only. Electron still uses the real OS-backed safeStorage.
+const ely = require('../scripts/ely');
+ely.authorize = async () => ({ code: 'test-code' });
+ely.exchange = async () => ({ access: 'test-access', refresh: 'test-refresh', expires: Date.now() + 3600000 });
+ely.profile = async () => ({ id: 'ely:01234567-89ab-cdef-0123-456789abcdef', name: 'DemoEly', provider: 'ely' });
+ely.skin = async () => null;
+require('../scripts/ely-agent').ensureAgent = async () => 'test-agent.jar';
+let identity;
+const launchGame = Manager.prototype.launchInstalled;
+Manager.prototype.launchInstalled = async function (version, opts) {
+  if (!opts.auth) return launchGame.call(this, version, opts);
+  identity = { name: opts.username, auth: opts.auth };
+  return true;
+};
+const plugin = path.join(tmp, 'test-plugin');
+fs.mkdirSync(plugin);
+const files = require('../scripts/plugin-template').files('portal', 'Портал');
+for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(plugin, name), text);
+fs.writeFileSync(path.join(plugin, 'readme.txt'), 'https://example.org/docs https://example.com/help');
+require('electron').dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [plugin] });
 require('../scripts/main');
 
 async function check() {
@@ -74,6 +94,47 @@ async function check() {
   };
   await waitFor(() => js("window.MGL_UI?.currentView === 'home' && !document.querySelector('#splash')"), 45000);
   assert.equal(activity.details, 'Главное меню');
+  await js("document.querySelector('#rail-account').click()");
+  await waitFor(() => js("document.querySelectorAll('.profile-entry').length === 1"));
+  await js("document.querySelector('#profile-nick').value='Alex'; document.querySelector('#profile-form').requestSubmit()");
+  await waitFor(() => readSettings().username === 'Alex');
+  await waitFor(() => js("document.querySelectorAll('.profile-entry').length === 2"));
+  await shoot('accounts-alpha');
+  assert.equal(typeof fetch, 'function');
+  await js("document.querySelector('#profile-login').click()");
+  await waitFor(() => readSettings().username === 'DemoEly');
+  await waitFor(() => js("document.querySelectorAll('.profile-entry').length === 3"));
+  assert.doesNotMatch(fs.readFileSync(path.join(settingsDir, 'accounts.json'), 'utf8'), /test-access|test-refresh/);
+  assert.doesNotMatch(JSON.stringify(readSettings()), /test-access|test-refresh|sealed/);
+  await shoot('accounts-ely-demo');
+  const signedIn = await js("MGL_UI.getIpc().invoke('mc:launch', {folder:'1.21.1'})");
+  assert(signedIn.ok, signedIn.error);
+  assert.equal(identity.name, 'DemoEly');
+  assert.equal(identity.auth.access, 'test-access');
+  assert.equal(identity.auth.uuid, '0123456789abcdef0123456789abcdef');
+  assert.equal(identity.auth.agent, 'test-agent.jar');
+  await js("document.querySelector('.profile-select').click()");
+  await waitFor(() => readSettings().username === 'Player_MGL');
+  await js("document.querySelector('#rail-account').click()");
+  await js("MGL_UI.setView('plugins')");
+  await waitFor(() => js("!!document.querySelector('#pl-install-dir')"));
+  const openPlugin = async () => {
+    await js("document.querySelector('#pl-install-dir').click()");
+    await waitFor(() => js("!!document.querySelector('.plugin-review details')"));
+    assert.equal(await js("document.querySelectorAll('.plugin-links code').length"), 2);
+  };
+  await openPlugin();
+  assert(!fs.existsSync(path.join(settingsDir, 'plugins', 'portal')));
+  await js("document.querySelector('.plugin-review summary').click()");
+  await shoot('plugin-review-alpha2');
+  await js("document.querySelector('#app-modal .modal-cancel').click()");
+  assert(!fs.existsSync(path.join(settingsDir, 'plugins', 'portal')));
+  await openPlugin();
+  await js("document.querySelector('#app-modal .modal-ok').click()");
+  await waitFor(() => js("MglPlugins.active().includes('portal')"));
+  await js("MGL_UI.setView('plugin.portal');document.querySelector('[data-isolated-action=\"1\"]').click()");
+  await waitFor(() => js("document.querySelector('.plugin-copy').textContent.includes('192')"));
+  await shoot('plugin-portal-alpha2');
   await js("MGL_UI.setView('mycontent')");
   await waitFor(() => activity.state === 'Моды');
   await js("MGL_UI.setView('settings')");

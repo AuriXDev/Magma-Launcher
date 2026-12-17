@@ -182,13 +182,22 @@
       const list = await ipc.invoke('srv:players', srv.id).catch(() => []);
       const body = wrap.querySelector('.modal-body');
       body.innerHTML = list.length ? list.map(n => `
-        <div class="mc-row" data-nick="${esc(n)}"><div class="mc-main"><div class="mc-name">${esc(n)}</div></div>
+        <div class="mc-row" data-nick="${esc(n)}"><img class="lib-icon skin-face" alt="" src="assets/icons/steve.png"><div class="mc-main"><div class="mc-name">${esc(n)}</div></div>
           <div class="mc-actions">
             <button class="btn-secondary" data-pl="op">OP</button>
             <button class="btn-secondary" data-pl="deop">Снять OP</button>
             <button class="btn-secondary" data-pl="kick">Кик</button>
             <button class="btn-ghost danger" data-pl="ban">Бан</button>
           </div></div>`).join('') : '<div class="field-hint">Сейчас на сервере никого нет (или он не запущен).</div>';
+      if (U.uiPrefs().trafficSaver || srv.authMode === 'local') return;
+      for (const row of body.querySelectorAll('[data-nick]')) {
+        const value = row.dataset.nick;
+        if (!/^[A-Za-z0-9_]{1,16}$/.test(value)) continue;
+        ipc.invoke('skin:fetch', { mode:srv.authMode === 'ely' ? 'ely' : 'nick', value })
+          .then(async res => {
+            if (res.ok && row.isConnected) row.querySelector('img').src = await U.renderSkinFace('data:image/png;base64,' + res.data);
+          }).catch(() => {});
+      }
     };
     const wrap = showModal({ title: `Игроки: ${srv.name}`, okText: 'Обновить', bodyHtml: '', onOk: async (m) => { await ipc.invoke('srv:command', { id: srv.id, command: 'list' }); setTimeout(() => draw(m), 600); return false; } });
     wrap.querySelector('.modal-cancel').textContent = 'Закрыть';

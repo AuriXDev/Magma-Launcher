@@ -1682,6 +1682,8 @@ body.no-bg .hero-anim{ display:none; }
   font-size:13px; outline:none;
 }
 .modal-body input:focus, .modal-body select:focus{ border-color: var(--accent-dim); }
+.srv-auth-field{ margin-top:12px; }
+.srv-auth-field .field-hint{ margin-top:7px; color:var(--text-dim); }
 .field-hint{ font-size: 11.5px; color: var(--text-faint); margin-top: -4px; line-height: 1.5; }
 .modal-foot{
   display:flex; justify-content:flex-end; gap: 10px;
@@ -1915,7 +1917,7 @@ body.update-prompt-open .splash{ -webkit-app-region: no-drag; }
 /* ---------- Анимированные сцены hero (змейки / пейзаж / точечный шрифт) ---------- */
 .hero.scene-mode .hero-anim{ display:none; }
 .hero-scene{ position:absolute; inset:0; width:100%; height:100%; z-index:2; pointer-events:none; }
-.hero-mode-pick{ min-width: 210px; }
+.hero-mode-pick{ min-width: 268px; }
 
 /* ---------- Плагины (scripts/plugins.js) ---------- */
 .plugins-view .page-head-row > button{ display:inline-flex; align-items:center; gap:7px; }
@@ -2260,3 +2262,41 @@ body.no-anim .mgl-mlg-img{ transition:none; }
 .upd-list{ max-height:360px; overflow:auto; }
 .upd-row{ display:flex; align-items:center; gap:10px; cursor:pointer; }
 #backups-card .settings-data-actions{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+
+/* Account switcher */
+#account-pop { width:min(376px,calc(100vw - 110px)); }
+#account-pop .account-pop-content { max-height:calc(100vh - 95px); overflow:auto; gap:12px; }
+#account-pop .account-pop-bg { opacity:.28; }
+#account-pop .account-head { margin:0; }
+#profiles-list { display:grid; gap:5px; max-height:31vh; overflow:auto; flex-shrink:0; }
+.profile-entry { display:flex; align-items:center; padding:4px; border:1px solid var(--border); border-radius:9px; background:rgba(var(--rail-rgb),.68); }
+.profile-entry.active { border-color:var(--accent); }
+.profile-entry button { color:var(--text-dim); font:inherit; cursor:pointer; border:0; background:none; padding:6px; border-radius:6px; }
+.profile-entry button:hover { color:var(--text); background:rgba(128,128,128,.14); }
+.profile-entry button[data-action="remove"]:hover { color:#ff8585; }
+.profile-entry .profile-select { flex:1; min-width:0; display:flex; align-items:center; gap:10px; text-align:left; color:var(--text); font-size:13px; }
+.profile-select img { width:30px; height:30px; image-rendering:pixelated; border-radius:5px; }
+.profile-select span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.profile-select small { display:block; color:var(--text-dim); margin-top:4px; font-size:11px; }
+.profile-select strong { margin-left:auto; color:var(--accent); font-size:16px; }
+#profile-form { margin:0; }
+#profile-form label { color:var(--text-dim); }
+#account-pop .account-avatar { border-color:var(--accent); box-shadow:none; }
+#account-pop .account-sub { background:none; color:var(--text); padding:0; }
+#account-pop .profile-entry button:not(.profile-select) { font:16px Arial,sans-serif; min-width:28px; }
+.profile-add { display:flex; gap:6px; }
+.profile-add input { min-width:0; flex:1; }
+.profile-add button { flex:0; }
+#profile-note { color:var(--text-dim); }
+#profile-note:empty { display:none; }
+#account-pop .account-title { overflow-wrap:anywhere; }
+#account-pop .account-head > div:last-child { min-width:0; }
+
+.plugin-review { margin-top:14px; padding:14px; border-radius:12px; border:1px solid #f4b74966; background:#f4b7490c; line-height:1.55; }
+.plugin-review b { color:#df9a28; }
+.plugin-review p,.plugin-copy { font-size:13px; line-height:1.6; margin:8px 0 14px; }
+.plugin-review details { background:var(--panel); border-radius:8px; border:1px solid var(--border); }
+.plugin-review summary { padding:10px; cursor:pointer; font-size:13px; }
+.plugin-links { max-height:26vh; overflow:auto; padding:0 10px 6px; user-select:text; }
+.plugin-links code { display:block; padding:7px 0; border-top:1px solid var(--border); font-size:12px; overflow-wrap:anywhere; unicode-bidi:isolate; }
+.plugin-copy { white-space:pre-wrap; overflow-wrap:anywhere; }

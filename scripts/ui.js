@@ -39,7 +39,7 @@
 
   const TITLES = {
     home: 'Главная', news: 'Новости', mycontent: 'Мой контент', browse: 'Браузер контента', library: 'Библиотека', packs: 'Сборки', pack: 'Сборка',
-    servers: 'Серверы', sessions: 'Активные сессии', skins: 'Скины', settings: 'Настройки', plugins: 'Плагины'
+    servers: 'Серверы', sessions: 'Активные сессии', skins: 'Гардероб', settings: 'Настройки', plugins: 'Плагины'
   };
 
   const UiBus = (function () {
@@ -52,7 +52,7 @@
 
   const NEWS_URL = 'https://gist.githubusercontent.com/AuriXDev/664e23438029adb3993d89fa2213dbfe/raw/data.json';
   const NEWS_REFRESH_MS = 20 * 60 * 1000;
-  const LAUNCHER_VERSION = '2.0.6';
+  const LAUNCHER_VERSION = '2.1.0-alpha.4';
   let _newsItems = [];
   let _newsLoaded = false;
   let _remoteMeta = { latestVersion: null, updateRepo: null };
@@ -75,6 +75,14 @@
         data = await r.json();
       }
       if (!data) return _newsItems;
+      if (ipc && data.magma_fun?.ip && data.magma_fun.ip !== '-') {
+        try {
+          if (await ipc.invoke('srv:syncMagmaFun', data.magma_fun.ip)) {
+            D.servers = await ipc.invoke('mc:getServers');
+            if (currentView === 'servers') setView('servers');
+          }
+        } catch (err) { console.warn('Magma Fun', err.message); }
+      }
       _remoteMeta = {
         latestVersion: data.latest_version != null ? String(data.latest_version).trim() : null,
         updateRepo: data.update_repo || null
@@ -97,6 +105,7 @@
   }
   // '2.0.10' > '2.0.9'; префикс «v» и хвосты вроде «-beta» игнорируются
   function cmpAppVer(a, b) {
+    if (String(a).split('-')[0] === String(b).split('-')[0] && String(a).includes('-') !== String(b).includes('-')) return String(a).includes('-') ? -1 : 1;
     const pa = String(a || '').replace(/^v/i, '').split(/[.\-+]/).map(x => parseInt(x, 10) || 0);
     const pb = String(b || '').replace(/^v/i, '').split(/[.\-+]/).map(x => parseInt(x, 10) || 0);
     for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
@@ -658,7 +667,7 @@
   function remoteServerRow(s, kind) {
     return `
       <div class="lib-row srv-row" data-remote="${kind}" data-id="${escapeHtml(s.id || '')}" data-ip="${escapeHtml(s.ip || '')}" data-name="${escapeHtml(s.name || s.ip || '')}">
-        <img class="lib-icon srv-favicon" data-ping-icon src="${artFor((s.name || '') + (s.ip || ''))}" alt="">
+        <img class="lib-icon srv-favicon" ${s.magma ? '' : 'data-ping-icon'} src="${s.magma ? 'assets/images/logo.jpg' : artFor((s.name || '') + (s.ip || ''))}" alt="">
         <div class="lib-main">
           <div class="lib-name">${escapeHtml(s.name || s.ip)}</div>
           <div class="srv-motd" data-ping-motd></div>
@@ -674,6 +683,14 @@
   }
   const SRV_STATE_LABEL = { stopped: 'Оффлайн', starting: 'Запуск…', running: 'Онлайн', stopping: 'Остановка…' };
   const SERVER_CORE_NAMES = { vanilla: 'Vanilla', paper: 'Paper', purpur: 'Purpur', fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge' };
+  const authNames = { local:'Локальный', ely:'Ely.by', official:'Официальный Minecraft' };
+  function authField(mode = 'local', edit = false) {
+    return `<div class="field srv-auth-field"><label class="field-label" for="srv-auth">Авторизация игроков</label>
+      <select id="srv-auth">${Object.entries(authNames).map(([k,name]) =>
+        `<option value="${k}" ${mode === k ? 'selected' : ''}>${name}</option>`).join('')}</select>
+      <div class="field-hint">Локальный режим не проверяет ники. Для Ely.by нужен совместимый клиент, для официального входа — лицензия Minecraft.</div>
+      ${edit ? '<div id="srv-auth-note" class="field-hint prop-note warn" hidden>Смена UUID может повлиять на инвентарь, права и белый список. Перед сменой режима лаунчер создаст резервную копию сервера.</div>' : ''}</div>`;
+  }
   function managedServerItem(s) {
     const st = serverState(s.id);
     const rt = srvRuntime(s.id);
@@ -684,7 +701,7 @@
         <div class="lib-row server-head">
           <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
           <img class="lib-icon" src="${artFor('mgl' + s.id)}" alt="">
-          <div class="lib-main"><div class="lib-name">${escapeHtml(s.name)} <span class="managed-badge">управляемый</span></div>
+          <div class="lib-main"><div class="lib-name">${escapeHtml(s.name)} <span class="managed-badge">${authNames[s.authMode] || authNames.local}</span></div>
             <div class="lib-meta"><span>${SERVER_CORE_NAMES[s.core] || 'Vanilla'} ${escapeHtml(s.mcVersion)}</span><span class="sep">·</span><span>${s.memory || 1024} МБ</span>
               <span class="sep">·</span><span class="js-port" title="Адрес для подключения из локальной сети">${escapeHtml(managedAddress(s.id))}</span>
               <span class="js-uptime">${rt.state === 'running' && rt.startedAt ? '· ' + formatPlaytime(Math.round((Date.now() - rt.startedAt) / 1000)) : ''}</span>
@@ -953,42 +970,9 @@
       </div>`;
     },
 
-    skins() {
-      return `
-      <div class="view">
-        <div class="page-head"><div class="page-title">Менеджер скинов</div>
-          <div class="page-sub">Добавляйте скины (PNG, по нику или ссылке) - они сохраняются в <code class="path">.minecraft/mgl/skin/</code></div></div>
-        <input type="file" id="skin-file" accept="image/png,.png" hidden>
-        <input type="file" id="cape-file" accept="image/png,.png" hidden>
-        <div class="skin-layout">
-          <div class="skin-preview">
-            <div class="skin-stage" id="skin-stage"><canvas id="skin-canvas"></canvas></div>
-            <div class="skin-name" id="skin-active-name">-</div>
-            <div class="account-tabs skin-model-tabs" id="skin-model-tabs" title="Тип модели: Classic - руки 4 px (Steve), Slim - 3 px (Alex)">
-              <button class="account-tab" data-skin-model="auto">Авто</button>
-              <button class="account-tab" data-skin-model="classic">Classic</button>
-              <button class="account-tab" data-skin-model="slim">Slim</button>
-            </div>
-            <div class="skin-model-hint" id="skin-model-hint"></div>
-            <div class="skin-actions">
-              <button class="btn" id="skin-upload-btn">Добавить ▾</button>
-              <button class="btn primary" id="skin-apply-btn">Применить</button>
-            </div>
-            <div class="skin-hint" id="skin-folder-hint"></div>
-          </div>
-          <div>
-            <div class="section-title" style="margin-bottom:14px">Мои скины</div>
-            <div class="skin-grid" id="skin-grid"></div>
-            <div class="skin-divider"></div>
-            <div class="section-title" style="margin-bottom:14px">Плащи</div>
-            <div class="skin-grid" id="cape-grid"></div>
-          </div>
-        </div>
-      </div>`;
-    },
-
     servers() {
-      const custom = D.customServers || [];
+      const custom = (D.customServers || []).map(s => (D.servers || []).some(d => d.magma && normIp(d.ip) === normIp(s.ip))
+        ? { ...s, name:'Magma Fun', magma:true } : s);
       const managed = D.managedServers || [];
       const vanilla = (D.servers || []).filter(s => !custom.some(c => normIp(c.ip) === normIp(s.ip)));
       const customRows = custom.length ? custom.map(s => remoteServerRow(s, 'custom')).join('') : '';
@@ -1330,12 +1314,11 @@
     const ipc = getIpc();
     if (!folder) { toast('Выберите версию'); return; }
     if (!ipc) { toast('Запуск доступен в приложении (Electron)'); return; }
-    const user = username || (document.getElementById('launch-user') || {}).value || (D.settings && D.settings.username) || 'Player';
     const mem = (D.settings && D.settings.memoryMax) || 2048;
     setLaunchProgress(5, 'Подготовка…');
     const btn = document.getElementById('launch-btn');
     if (btn) btn.disabled = true;
-    ipc.invoke('mc:launch', { folder, username: user, memoryMax: mem, quickPlay: extra && extra.quickPlay });
+    ipc.invoke('mc:launch', { folder, username, memoryMax: mem, quickPlay: extra && extra.quickPlay });
   }
 
   function initLaunchSection() {
@@ -1380,7 +1363,7 @@
     }));
 
     const userInput = document.getElementById('launch-user');
-    if (userInput) userInput.addEventListener('change', () => saveSettings({ username: userInput.value }));
+    bindNickname(userInput);
 
     if (btn) btn.addEventListener('click', async () => {
       const mc = pick.dataset.value, loader = lSel.value || 'vanilla';
@@ -1422,7 +1405,7 @@
         await refreshSidebarLibrary();
         toast('Установлено: ' + mc);
       }
-      doLaunch(folder, userInput ? userInput.value : undefined);
+      doLaunch(folder);
     });
   }
 
@@ -1674,329 +1657,6 @@
     });
   }
 
-  let skinViewer = null, currentSkinUrl = null, currentCapeUrl = null, currentSkinFile = null;
-  function disposeViewer() { if (skinViewer) { try { skinViewer.dispose(); } catch (e) {} skinViewer = null; } }
-  const SKIN_MODEL_NAME = { classic: 'Classic (Steve)', slim: 'Slim (Alex)' };
-  function currentSkinModel() { return currentSkinFile && window.SkinStore ? SkinStore.getModel(currentSkinFile) : 'auto'; }
-  function syncSkinModelUi(detected) {
-    const tabs = document.getElementById('skin-model-tabs'), hint = document.getElementById('skin-model-hint');
-    if (!tabs) return;
-    const m = currentSkinModel();
-    tabs.querySelectorAll('[data-skin-model]').forEach(b => b.classList.toggle('active', b.dataset.skinModel === m));
-    tabs.classList.toggle('disabled', !currentSkinFile);
-    if (!hint) return;
-    if (!currentSkinFile) { hint.textContent = ''; return; }
-    if (m !== 'auto') { hint.textContent = 'В игре: ' + SKIN_MODEL_NAME[m]; return; }
-    const d = detected || SkinStore.effectiveModel(currentSkinFile);
-    hint.textContent = 'Определено автоматически: ' + (SKIN_MODEL_NAME[d] || SKIN_MODEL_NAME.classic);
-  }
-  function bindSkinModelTabs() {
-    const tabs = document.getElementById('skin-model-tabs');
-    if (!tabs) return;
-    tabs.querySelectorAll('[data-skin-model]').forEach(b => b.addEventListener('click', () => {
-      if (!currentSkinFile) return;
-      SkinStore.setModel(currentSkinFile, b.dataset.skinModel);
-      const card = document.querySelector(`#skin-grid .skin-card[data-skin="${CSS.escape(currentSkinFile)}"]`);
-      if (card) card.classList.toggle('slim', b.dataset.skinModel === 'slim');
-      renderModel();
-    }));
-  }
-
-  function renderModel() {
-    const canvas = document.getElementById('skin-canvas');
-    const stage = document.getElementById('skin-stage');
-    if (!canvas || !stage || !currentSkinUrl) return;
-    if (typeof window.skinview3d === 'undefined') {
-      stage.innerHTML = `<img src="${currentSkinUrl}" style="width:96px;image-rendering:pixelated">`; return;
-    }
-    const w = stage.clientWidth || 180, h = stage.clientHeight || 240;
-    const m = currentSkinModel(), file = currentSkinFile;
-    const model = m === 'slim' ? 'slim' : m === 'classic' ? 'default' : 'auto-detect';
-    try {
-      if (!skinViewer) {
-        skinViewer = new skinview3d.SkinViewer({ canvas, width: w, height: h });
-        skinViewer.animation = new skinview3d.WalkingAnimation();
-        skinViewer.animation.speed = 0.6; skinViewer.zoom = 0.85;
-        skinViewer.controls.enableZoom = true;
-        if (skinViewer.camera) skinViewer.camera.position.z = 55;
-      } else skinViewer.setSize(w, h);
-      const viewer = skinViewer;
-      Promise.resolve(viewer.loadSkin(currentSkinUrl, { model })).then(() => {
-        if (viewer !== skinViewer || file !== currentSkinFile) return;
-        let det = null;
-        try { det = viewer.playerObject.skin.modelType === 'slim' ? 'slim' : 'classic'; } catch (e) {}
-        // авто-определение запоминаем - по нему main выбирает модель для MGL S&C при запуске
-        if (det && m === 'auto' && file && window.SkinStore) SkinStore.setDetected(file, det);
-        syncSkinModelUi(m === 'auto' ? det : null);
-      }).catch(() => syncSkinModelUi());
-      if (currentCapeUrl) {
-        const p = skinViewer.loadCape(currentCapeUrl);
-        if (p && p.catch) p.catch(err => {
-          console.warn('cape load failed', err);
-          currentCapeUrl = null;
-          try { skinViewer.loadCape(null); } catch (e) {}
-          toast('Не удалось загрузить плащ (нужен размер 64×32)');
-        });
-      } else {
-        try { const r = skinViewer.loadCape(null); if (r && r.catch) r.catch(() => {}); }
-        catch (e) { try { skinViewer.playerObject.cape.visible = false; skinViewer.playerObject.elytra.visible = false; } catch (e2) {} }
-      }
-    } catch (e) { stage.innerHTML = `<img src="${currentSkinUrl}" style="width:96px;image-rendering:pixelated">`; }
-  }
-
-  function refreshSkinGrid() {
-    const grid = document.getElementById('skin-grid');
-    if (!grid) return;
-    const skins = window.SkinStore ? SkinStore.list() : [];
-    grid.innerHTML = skins.map(s => skinCardHtml(s, 'skin')).join('') + `
-      <div class="skin-card add-skin" id="skin-add-card">${I.plus}<div class="skin-card-name" style="margin-top:8px">Добавить</div></div>`;
-    const active = skins.find(s => s.active) || skins[0];
-    const nameEl = document.getElementById('skin-active-name');
-    if (active) { if (nameEl) nameEl.textContent = active.name; currentSkinUrl = active.url; currentSkinFile = active.file; renderModel(); }
-    else { currentSkinFile = null; if (nameEl) nameEl.textContent = 'Нет скинов'; syncSkinModelUi(); }
-    updateAvatars();
-    grid.querySelectorAll('.skin-card[data-skin]').forEach(card =>
-      card.addEventListener('click', () => {
-        grid.querySelectorAll('.skin-card').forEach(c => c.classList.remove('active'));
-        card.classList.add('active');
-        document.getElementById('skin-active-name').textContent = card.querySelector('.skin-card-name').textContent;
-        currentSkinUrl = card.dataset.url; currentSkinFile = card.dataset.skin; renderModel();
-      }));
-    const addCard = grid.querySelector('#skin-add-card');
-    addCard.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const r = addCard.getBoundingClientRect();
-      showSkinAddMenu(r.left, r.bottom + 4);
-    });
-    bindSkinCardMenus(grid, 'skin');
-  }
-
-  let _skinAddBound = false;
-  function showSkinAddMenu(x, y) {
-    const menu = document.getElementById('skin-add-menu');
-    if (!menu) { document.getElementById('skin-file').click(); return; }
-    hideSkinMenu();
-    menu.classList.remove('hidden');
-    menu.style.visibility = 'hidden';
-    menu.style.left = '0px'; menu.style.top = '0px';
-    const w = menu.offsetWidth, h = menu.offsetHeight;
-    menu.style.left = Math.min(window.innerWidth - w - 8, Math.max(8, x)) + 'px';
-    menu.style.top = Math.min(window.innerHeight - h - 8, y) + 'px';
-    menu.style.visibility = '';
-    if (_skinAddBound) return;
-    _skinAddBound = true;
-    const hide = () => menu.classList.add('hidden');
-    menu.querySelectorAll('[data-addmode]').forEach(btn => btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      hide();
-      const mode = btn.dataset.addmode;
-      if (mode === 'png') document.getElementById('skin-file').click();
-      else showSkinFetchModal(mode);
-    }));
-    document.addEventListener('click', hide);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
-    window.addEventListener('resize', hide);
-    window.addEventListener('scroll', hide, true);
-  }
-
-  async function fetchSkinPng(mode, value) {
-    const ipc = getIpc();
-    if (ipc) return ipc.invoke('skin:fetch', { mode, value });
-    const url = mode === 'nick' ? 'https://mc-heads.net/skin/' + encodeURIComponent(value) : value;
-    try {
-      const r = await fetch(url);
-      if (!r.ok) return { ok: false, error: 'HTTP ' + r.status };
-      const ab = await r.arrayBuffer();
-      let bin = ''; const u = new Uint8Array(ab);
-      for (let i = 0; i < u.length; i++) bin += String.fromCharCode(u[i]);
-      const name = mode === 'nick' ? value : (url.split(/[?#]/)[0].split('/').pop() || 'skin').replace(/\.png$/i, '');
-      return { ok: true, data: btoa(bin), name };
-    } catch (e) { return { ok: false, error: e.message }; }
-  }
-
-  function showSkinFetchModal(mode) {
-    const nick = mode === 'nick';
-    showModal({
-      title: nick ? 'Скин по никнейму' : 'Скин по ссылке',
-      bodyHtml: `<div class="field"><label class="field-label">${nick ? 'Ник игрока (лицензия)' : 'Ссылка на PNG'}</label>
-        <input type="text" id="skin-fetch-val" ${nick ? 'maxlength="16" placeholder="Notch"' : 'placeholder="https://…/skin.png"'}></div>`,
-      okText: 'Добавить',
-      onOk: async (modal, api) => {
-        const input = modal.querySelector('#skin-fetch-val');
-        const value = input.value.trim();
-        if (!value) { input.focus(); return false; }
-        api.disable();
-        const res = await fetchSkinPng(mode, value);
-        api.enable();
-        if (!res || !res.ok) { toast('Ошибка: ' + ((res && res.error) || 'не удалось скачать')); return false; }
-        try {
-          const { entry, width, height } = await SkinStore.addFromBase64(res.data, res.name);
-          const ok = (width === 64 && (height === 64 || height === 32));
-          SkinStore.setActive(entry.file); refreshSkinGrid();
-          toast(ok ? `Скин «${entry.name}» сохранён` : `Скин сохранён (размер ${width}×${height}, ожидается 64×64)`);
-        } catch (e) { toast('Ошибка: ' + e.message); return false; }
-        return true;
-      }
-    });
-    setTimeout(() => {
-      const i = document.querySelector('#skin-fetch-val');
-      if (!i) return;
-      i.focus();
-      i.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.querySelector('#app-modal .modal-ok').click(); });
-    }, 30);
-  }
-  function skinCardHtml(s, kind) {
-    const pin = s.pinned ? `<span class="skin-card-pin" title="Закреплено"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2 7h7l-5.5 4.5L17 21l-5-3-5 3 1.5-7.5L3 9h7z"/></svg></span>` : '';
-    return `
-      <div class="skin-card ${s.active ? 'active' : ''} ${kind === 'skin' && s.model === 'slim' ? 'slim' : ''}" data-${kind}="${escapeHtml(s.file)}" data-url="${escapeHtml(s.url)}">
-        ${pin}<button class="skin-card-more" data-more title="Ещё">${I.dots}</button>${kind === 'skin' ? '<span class="skin-card-slim" title="Модель Slim (Alex)">Slim</span>' : ''}
-        <img src="${escapeHtml(s.url)}" alt=""><div class="skin-card-name">${escapeHtml(s.name)}</div></div>`;
-  }
-  function bindSkinCardMenus(grid, kind) {
-    grid.querySelectorAll(`.skin-card[data-${kind}] [data-more]`).forEach(btn =>
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const r = btn.getBoundingClientRect();
-        showSkinMenu(kind, btn.closest('.skin-card').dataset[kind], r.right, r.bottom + 4);
-      }));
-  }
-  let _skinMenuCtx = null, _skinMenuBound = false;
-  function showSkinMenu(kind, file, x, y) {
-    const menu = document.getElementById('skin-menu');
-    const store = kind === 'cape' ? window.CapeStore : window.SkinStore;
-    const item = store && store.list().find(s => s.file === file);
-    if (!menu || !item) return;
-    hideInstMenu();
-    _skinMenuCtx = { kind, item };
-    menu.querySelector('[data-spin-label]').textContent = item.pinned ? 'Открепить' : 'Закрепить';
-    menu.classList.remove('hidden');
-    menu.style.visibility = 'hidden';
-    menu.style.left = '0px'; menu.style.top = '0px';
-    const w = menu.offsetWidth, h = menu.offsetHeight;
-    menu.style.left = Math.min(window.innerWidth - w - 8, Math.max(8, x - w)) + 'px';
-    menu.style.top = Math.min(window.innerHeight - h - 8, y) + 'px';
-    menu.style.visibility = '';
-    if (_skinMenuBound) return;
-    _skinMenuBound = true;
-    menu.querySelectorAll('[data-sact]').forEach(btn => btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const ctx = _skinMenuCtx;
-      hideSkinMenu();
-      if (ctx) skinMenuAction(btn.dataset.sact, ctx.kind, ctx.item);
-    }));
-    document.addEventListener('click', hideSkinMenu);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideSkinMenu(); });
-    window.addEventListener('resize', hideSkinMenu);
-    window.addEventListener('scroll', hideSkinMenu, true);
-  }
-  function hideSkinMenu() {
-    const menu = document.getElementById('skin-menu');
-    if (menu) menu.classList.add('hidden');
-    _skinMenuCtx = null;
-  }
-  async function skinMenuAction(act, kind, item) {
-    const store = kind === 'cape' ? CapeStore : SkinStore;
-    const what = kind === 'cape' ? 'плащ' : 'скин';
-    const refresh = () => kind === 'cape' ? refreshCapeGrid() : refreshSkinGrid();
-    if (act === 'pin') {
-      const on = store.togglePin(item.file);
-      refresh();
-      toast(on ? `Закреплено: ${item.name}` : `Откреплено: ${item.name}`);
-    } else if (act === 'delete') {
-      if (!await confirmDialog({ title: kind === 'cape' ? 'Удалить плащ' : 'Удалить скин', message: `Удалить ${what} «${item.name}»? Файл будет удалён с диска.`, okText: 'Удалить', danger: true })) return;
-      store.remove(item.file);
-      if (kind === 'skin' && !store.getActive()) { const first = store.list()[0]; if (first) store.setActive(first.file); }
-      refresh();
-      toast(`Удалено: ${item.name}`);
-    } else if (act === 'rename') {
-      showModal({
-        title: kind === 'cape' ? 'Переименовать плащ' : 'Переименовать скин',
-        bodyHtml: `<div class="field"><label class="field-label">Имя</label>
-          <input type="text" id="skin-rn-name" value="${escapeHtml(item.name)}" maxlength="48"></div>`,
-        okText: 'Сохранить',
-        onOk: (modal) => {
-          const name = modal.querySelector('#skin-rn-name').value.trim();
-          if (!name || name === item.name) return true;
-          try { store.rename(item.file, name); } catch (e) { toast('Ошибка: ' + e.message); return false; }
-          refresh();
-          toast('Переименовано: ' + name);
-          return true;
-        }
-      });
-      setTimeout(() => { const i = document.querySelector('#skin-rn-name'); if (i) { i.focus(); i.select(); } }, 30);
-    }
-  }
-
-  function refreshCapeGrid() {
-    const grid = document.getElementById('cape-grid');
-    if (!grid) return;
-    const capes = window.CapeStore ? CapeStore.list() : [];
-    const noneActive = !capes.some(c => c.active);
-    grid.innerHTML =
-      `<div class="skin-card cape-none ${noneActive ? 'active' : ''}" data-cape="none">${I.stop}<div class="skin-card-name" style="margin-top:8px">Без плаща</div></div>` +
-      capes.map(c => skinCardHtml(c, 'cape')).join('') + `
-      <div class="skin-card add-skin" id="cape-add-card">${I.plus}<div class="skin-card-name" style="margin-top:8px">Загрузить</div></div>`;
-
-    const active = capes.find(c => c.active);
-    currentCapeUrl = active ? active.url : null;
-    renderModel();
-
-    grid.querySelectorAll('.skin-card[data-cape]').forEach(card =>
-      card.addEventListener('click', () => {
-        const f = card.dataset.cape;
-        grid.querySelectorAll('.skin-card').forEach(c => c.classList.remove('active'));
-        card.classList.add('active');
-        if (f === 'none') { CapeStore.setActive(null); currentCapeUrl = null; }
-        else { CapeStore.setActive(f); currentCapeUrl = card.dataset.url; }
-        renderModel();
-      }));
-    grid.querySelector('#cape-add-card').addEventListener('click', () => document.getElementById('cape-file').click());
-    bindSkinCardMenus(grid, 'cape');
-  }
-
-  async function initSkins() {
-    const hint = document.getElementById('skin-folder-hint');
-    if (hint) hint.textContent = SkinStore.isReal ? 'Папка: ' + SkinStore.folder() : SkinStore.folder();
-    await SkinStore.ensureDefaultSkin();
-    bindSkinModelTabs();
-    refreshSkinGrid();
-    refreshCapeGrid();
-
-    const skinInput = document.getElementById('skin-file');
-    skinInput.addEventListener('change', async () => {
-      const file = skinInput.files[0]; skinInput.value = '';
-      if (!file) return;
-      try {
-        const { entry, width, height } = await SkinStore.addFromFile(file);
-        const ok = (width === 64 && (height === 64 || height === 32));
-        SkinStore.setActive(entry.file); refreshSkinGrid();
-        toast(ok ? `Скин «${entry.name}» сохранён` : `Скин сохранён (размер ${width}×${height}, ожидается 64×64)`);
-      } catch (e) { toast('Ошибка: ' + e.message); }
-    });
-    const capeInput = document.getElementById('cape-file');
-    capeInput.addEventListener('change', async () => {
-      const file = capeInput.files[0]; capeInput.value = '';
-      if (!file) return;
-      try {
-        const { entry, width, height } = await CapeStore.addFromFile(file);
-        const ok = (width === 64 && height === 32) || (width / height === 2);
-        CapeStore.setActive(entry.file); refreshCapeGrid();
-        toast(ok ? `Плащ «${entry.name}» сохранён` : `Плащ сохранён (размер ${width}×${height}, обычно 64×32)`);
-      } catch (e) { toast('Ошибка: ' + e.message); }
-    });
-
-    document.getElementById('skin-upload-btn').addEventListener('click', (e) => {
-      e.stopPropagation();
-      const r = e.currentTarget.getBoundingClientRect();
-      showSkinAddMenu(r.left, r.bottom + 4);
-    });
-    document.getElementById('skin-apply-btn').addEventListener('click', () => {
-      const sel = document.querySelector('#skin-grid .skin-card.active[data-skin]');
-      if (!sel) { toast('Сначала выберите скин'); return; }
-      SkinStore.setActive(sel.dataset.skin); refreshSkinGrid(); toast('Скин применён');
-    });
-  }
-
   const _serverStates = {};   // UI: раскрыта ли панель
   function serverState(id) { return _serverStates[id] || (_serverStates[id] = { open: false }); }
   const _srvRt = {};          // id -> { state, startedAt, port, pid }
@@ -2238,7 +1898,21 @@
     hist.unshift({ name: name || ip, ip, ts: Date.now() });
     D.settings = { ...(D.settings || {}), serverHistory: hist.slice(0, 20) };
   }
-  function quickJoin(ip, name) {
+  function quickJoin(ip, name, managed) {
+    const target = managed || (D.managedServers || []).find(s => {
+      const rt = srvRuntime(s.id);
+      return rt.state === 'running' && [managedAddress(s.id), 'localhost:' + rt.port, '127.0.0.1:' + rt.port].some(addr => normIp(addr) === normIp(ip));
+    });
+    function compatible() {
+      if (target?.authMode === 'ely' && currentAccount()?.provider !== 'ely') {
+        toast('Для этого сервера выберите аккаунт Ely.by'); return false;
+      }
+      if (target?.authMode === 'official') {
+        toast('Нужен клиент с официальным входом Minecraft. Скопируйте адрес сервера.'); return false;
+      }
+      return true;
+    }
+    if (!compatible()) return;
     const insts = D.instances || [];
     if (!insts.length) { toast('Сначала установите версию игры на главной'); return; }
     const last = lastPlayed();
@@ -2251,6 +1925,7 @@
         <div class="field-hint" id="qj-hint">Проверяю сервер…</div>`,
       okText: 'Играть',
       onOk: (m) => {
+        if (!compatible()) return false;
         const folder = m.querySelector('#qj-inst').value;
         rememberServer(name, ip);
         doLaunch(folder, undefined, { quickPlay: { type: 'multiplayer', value: ip, name: name || ip } });
@@ -2274,7 +1949,6 @@
     ['difficulty', 'Сложность', 'select', ['peaceful', 'easy', 'normal', 'hard']],
     ['hardcore', 'Хардкор', 'bool', 'false'],
     ['pvp', 'PvP', 'bool', 'true'],
-    ['online-mode', 'Лицензионный режим (online-mode)', 'bool', 'true'],
     ['white-list', 'Белый список', 'bool', 'false'],
     ['enforce-whitelist', 'Кикать не из белого списка', 'bool', 'false'],
     ['allow-flight', 'Разрешить полёт', 'bool', 'false'],
@@ -2309,7 +1983,7 @@
     const ipc = getIpc();
     const res = ipc ? await ipc.invoke('srv:readProps', srv.id) : { exists: false, props: {} };
     const props = res.props || {};
-    const known = new Set(PROP_DEFS.map(d => d[0]));
+    const known = new Set(['online-mode','mgl-auth', ...(res.authMode === 'ely' ? ['enforce-secure-profile'] : []), ...PROP_DEFS.map(d => d[0])]);
     const original = {};
     const row = (key, label, type, opt) => {
       const value = key in props ? String(props[key]) : (type === 'select' ? opt[0] : String(opt == null ? '' : opt));
@@ -2339,7 +2013,8 @@
           <div class="field"><label class="field-label">Бэкап каждые N ч (0 - выкл)</label><input type="number" id="mc-backup" min="0" max="168" value="${srv.backupHours || 0}"></div>
         </div>
         <div class="toggle-row"><div><div class="tl">Запускать вместе с лаунчером</div><div class="ts">Сервер стартует автоматически при открытии лаунчера</div></div><div class="switch ${srv.autoStart ? 'on' : ''}" id="mc-auto"></div></div>
-        <label class="toggle-row" for="mc-internet"><span><span class="tl">Доступ из интернета</span><br><span class="ts">Автоматический проброс TCP-порта через UPnP. Включает проверку аккаунтов Minecraft.</span></span><input type="checkbox" id="mc-internet" ${srv.internetAccess ? 'checked' : ''}></label>
+        ${authField(res.authMode, true)}
+        <label class="toggle-row" for="mc-internet"><span><span class="tl">Доступ из интернета</span><br><span class="ts">Автоматический проброс TCP-порта через UPnP. Требуется Ely.by или официальный вход.</span></span><input type="checkbox" id="mc-internet" ${srv.internetAccess ? 'checked' : ''}></label>
         <div class="field"><label class="field-label">Доп. JVM-аргументы</label><input type="text" id="mc-jvm" value="${escapeHtml(srv.jvmArgs || '')}" placeholder="-XX:+UseG1GC" spellcheck="false"></div>
         <div class="prop-section prop-section-row"><span>server.properties</span>
           <input type="text" id="prop-search" class="prop-search" placeholder="Поиск параметра…" spellcheck="false"></div>
@@ -2365,13 +2040,12 @@
         if (bad) { toast('Неверное значение: ' + bad); return false; }
         const internetAccess = m.querySelector('#mc-internet').checked;
         const internetChanged = internetAccess !== !!srv.internetAccess;
-        if (internetAccess && original['online-mode'] !== 'true') changed['online-mode'] = 'true';
-        else if (internetAccess && changed['online-mode'] === 'false') {
-          toast('Для доступа из интернета включите online-mode');
-          return false;
+        const authMode = m.querySelector('#srv-auth').value;
+        if (internetAccess && authMode === 'local') {
+          toast('Для доступа из интернета выберите Ely.by или официальный вход'); return false;
         }
-        if (Object.keys(changed).length) {
-          const r2 = await ipc.invoke('srv:writeProps', { id: srv.id, props: changed });
+        if (Object.keys(changed).length || authMode !== res.authMode) {
+          const r2 = await ipc.invoke('srv:writeProps', { id: srv.id, props: changed, authMode });
           if (!r2 || !r2.ok) { toast('Ошибка server.properties: ' + ((r2 && r2.error) || '')); return false; }
           const rt = srvRuntime(srv.id);
           if ('server-port' in changed) rt.port = +changed['server-port'];
@@ -2382,13 +2056,15 @@
           autoStart: m.querySelector('#mc-auto').classList.contains('on'), internetAccess };
         const r1 = await ipc.invoke('srv:updateManaged', { id: srv.id, patch });
         if (!r1 || !r1.ok) { toast('Ошибка: ' + ((r1 && r1.error) || '')); return false; }
-        Object.assign(srv, r1.entry);
+        Object.assign(srv, r1.entry, {authMode});
         setView('servers');
         toast(running && (internetChanged || Object.keys(changed).length) ? 'Сохранено - перезапустите сервер, чтобы применить' : 'Параметры сохранены');
         return true;
       }
     });
     const wrap = document.getElementById('app-modal');
+    const auth = wrap.querySelector('#srv-auth');
+    auth.onchange = () => { wrap.querySelector('#srv-auth-note').hidden = auth.value === res.authMode; };
     wrap.querySelectorAll('.prop-list .switch, #mc-auto').forEach(sw => sw.addEventListener('click', () => sw.classList.toggle('on')));
     const search = wrap.querySelector('#prop-search');
     search.addEventListener('input', () => {
@@ -2420,7 +2096,7 @@
           else if (act === 'copy') copyText(managedAddress(id), 'IP скопирован');
           else if (act === 'copy-internet' && srvRuntime(id).internet?.address) copyText(srvRuntime(id).internet.address, 'IP скопирован');
           else if (act === 'restart' || act === 'kill') srvAction(id, act);
-          else if (act === 'join') quickJoin('localhost:' + (srvRuntime(id).port || 25565), srv ? srv.name : 'Локальный сервер');
+          else if (act === 'join') quickJoin('localhost:' + (srvRuntime(id).port || 25565), srv ? srv.name : 'Локальный сервер', srv);
           else if (act === 'config') openManagedConfigModal(srv);
           else if (act === 'players') { if (window.MglExtras && srv) MglExtras.playersModal(srv); }
           else if (act === 'backup') {
@@ -2538,6 +2214,7 @@
           </select></div>
         <div class="field"><label for="crt-srv-ver" class="field-label">Версия Minecraft</label>
           <select id="crt-srv-ver" disabled><option value="">Загрузка…</option></select></div>
+        ${authField()}
         <div class="field"><label for="crt-srv-mem" class="field-label">Выделенная память (МБ)</label>
           <input type="number" id="crt-srv-mem" value="1024" min="512" step="256"></div>
         <div class="field-hint">EULA принимается автоматически при создании сервера.</div>
@@ -2563,7 +2240,7 @@
         };
         ipc.on('srv:createProgress', onProg);
         try {
-          const r = await ipc.invoke('srv:createManaged', { name, core, mcVersion, memory, requestId });
+          const r = await ipc.invoke('srv:createManaged', { name, core, mcVersion, memory, requestId, authMode:modal.querySelector('#srv-auth').value });
           if (!r.ok) throw new Error(r.error);
           D.managedServers = (D.managedServers || []).concat(r.entry);
           if (dialog.isConnected || !document.querySelector('#app-modal')) setView('servers');
@@ -2701,7 +2378,6 @@
   let currentView = null;
   function setView(name) {
     if (!views[name]) return;
-    if (currentView === 'skins' && name !== 'skins') disposeViewer();
     if (currentView === 'settings') {
       disposeBgEditor();
       if (_themeDraft) { _themeDraft = null; _themePickers = null; applyCurrentTheme(); }
@@ -2782,7 +2458,7 @@
     });
     if (ram) ram.addEventListener('change', () => saveSettings({ memoryMax: parseInt(ram.value, 10) }));
     const setUser = content.querySelector('#set-username');
-    if (setUser) setUser.addEventListener('change', () => saveSettings({ username: setUser.value }));
+    bindNickname(setUser);
     const setJava = content.querySelector('#set-java');
     if (setJava) setJava.addEventListener('change', () => saveSettings({ javaPath: setJava.value }));
     const javaBrowse = content.querySelector('#set-java-browse');
@@ -2882,7 +2558,6 @@
       if (sc) HeroScenes.attach(sc, sc.dataset.scene);
     }
     if (currentView === 'servers') initServers();
-    if (currentView === 'skins') initSkins();
     if (currentView === 'library') initLibraryIcons();
     if (currentView === 'browse') bindBrowseEvents();
     if (currentView === 'news') initNewsView();
@@ -3245,7 +2920,7 @@
     library: { title: 'Библиотека', view: 'library', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2z"/><path d="M8 7h8"/></svg>' },
     servers: { title: 'Серверы', view: 'servers', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>' },
     sessions: { title: 'Активные сессии', view: 'sessions', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4z"/></svg>' },
-    skins: { title: 'Скины', view: 'skins', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="9" r="2"/></svg>' },
+    skins: { title: 'Гардероб', view: 'skins', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="3" width="14" height="18" rx="2"/><circle cx="12" cy="9" r="2"/></svg>' },
     folder: { title: 'Папка Minecraft', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>' },
     plugins: { title: 'Плагины', view: 'plugins', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3v4M15 3v4M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg>' },
     settings: { title: 'Настройки', view: 'settings', locked: true, svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.6 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 112.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.6-1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3h.1a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.6 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9v.1a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.6 1z"/></svg>' }
@@ -3863,7 +3538,7 @@
         ${custom ? `<span class="theme-actions"><span data-theme-edit="${id}" title="Изменить">${I.pencil}</span><span data-theme-del="${id}" title="Удалить">×</span></span>` : ''}
       </div>`;
   }
-  const HERO_MODES = [['anim', 'Градиент'], ['viz', 'Визуализатор звука'], ['snake', 'Змейки'], ['land', 'Пиксельный пейзаж'], ['dots', 'Точечный шрифт'], ['luni', 'Луни']];
+  const HERO_MODES = [['anim', 'Градиент'], ['viz', 'Визуализатор звука'], ['snake', 'Змейки'], ['land', 'Пиксельный пейзаж'], ['dots', 'Точечный шрифт'], ['luni', 'Боря (by Роберт До Нила)']];
   function customizationCardHtml() {
     const s = D.settings || {};
     if (!window.MglThemes) return '';
@@ -4177,7 +3852,7 @@
 
   function skinUrlToSrc(url) {
     if (/^file:\/\/\//.test(url) && window.require) {
-      try { return 'data:image/png;base64,' + window.require('fs').readFileSync(url.replace(/^file:\/\/\//, '')).toString('base64'); } catch (e) {}
+      try { return 'data:image/png;base64,' + window.require('fs').readFileSync(window.require('url').fileURLToPath(url)).toString('base64'); } catch (e) {}
     }
     return url;
   }
@@ -4198,12 +3873,24 @@
       img.src = src;
     });
   }
+  const faces = new Map();
+  let localFace = 'assets/icons/steve.png';
+  function elyFace(p) {
+    if (!faces.has(p.id)) {
+      const task = getIpc().invoke('accounts', 'skin', p.id).then(src =>
+        src ? renderSkinFace(src) : 'assets/icons/steve.png').catch(() => 'assets/icons/steve.png');
+      faces.set(p.id, task);
+    }
+    return faces.get(p.id);
+  }
   async function updateAvatars() {
     if (!window.SkinStore) return;
+    const p = currentAccount();
     let active = SkinStore.getActive();
     if (!active && SkinStore.ensureDefaultSkin) { await SkinStore.ensureDefaultSkin(); active = SkinStore.getActive(); }
-    let face;
-    try { face = await renderSkinFace(active ? skinUrlToSrc(active.url) : 'assets/images/player.png'); } catch (e) { return; }
+    try { localFace = await renderSkinFace(active ? skinUrlToSrc(active.url) : 'assets/images/player.png'); } catch {}
+    const face = p?.provider === 'ely' ? await elyFace(p) : localFace;
+    if (p !== currentAccount()) return;
     document.querySelectorAll('.rail-session img, .profile-card img, .account-avatar img').forEach(img => {
       img.src = face;
       img.classList.add('skin-face');
@@ -5722,130 +5409,151 @@
       }
     });
 
-    // ---------- Луни: глаза-капсулы (высота = 3 ширины), моргают и «живут»; обычные скруглённые формы, не точки ----------
-    const rrect = (x, y, w, h, r) => {
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
+    // Боря (by Роберт До Нила). Координаты и маски век из Borya-Eyes.html, холст 1080 × 540.
+    // Для каждого глаза: верх, наклон, низ, наклон. Затем масштаб зрачка, подъём и сужение.
+    const faces = {
+      idle:      [6, 0, 4, 0, 6, 0, 4, 0, 1, 0, 0],
+      curious:   [8.7, 0, 14, -1.1, 22, -10, 12, 4, 1, 0, 0],
+      cat:       [6, 0, 4, 0, 6, 0, 4, 0, 1, 0, 1],
+      squint:    [28, 0, 18, 0, 28, 0, 18, 0, 1, 0, 0],
+      angry:     [44, 24, 12, -6, 44, -24, 12, 6, .7424, -17, 0],
+      sad:       [18.8, -8.2, 10, 0, 18.8, 8.2, 10, 0, .945, -35, 0],
+      asleep:    [56, 0, 39, 0, 56, 0, 39, 0, 0, -35, 0],
+      surprised: [-2, 0, -2, 0, -2, 0, -2, 0, 1.35, 0, 0],
+      happy:     [4, 0, 29, -1, 4, 0, 29, 1, .917, 6, 0],
+      startled:  [-2, 0, -2, 0, -2, 0, -2, 0, .76, 0, .78]
     };
-    // eyes: {w, cx, cy, gap}; st: {lx, ly (-1..1), open (0..1), happy (0..1), tall (множитель), tilt}
-    function drawLuniEyes(e, st) {
-      const h0 = e.w * 3, hp = st.happy || 0;
-      // радость: глаз сжимается до ~1.1 ширины и снизу вырезается круг - получается дуга ^
-      const h = Math.max(e.w * 0.16, (h0 + (e.w * 1.15 - h0) * hp) * st.open * st.tall), r = Math.min(e.w * 0.4, h / 2);
-      const dx = st.lx * e.w * 0.55, dy = st.ly * e.w * 0.7;
-      for (let i = 0; i < 2; i++) {
-        const sgn = i ? 1 : -1;
-        const cx = e.cx + sgn * (e.gap / 2 + e.w / 2) + dx, cy = e.cy + dy + st.tilt * sgn * e.w * 0.12;
-        const x = cx - e.w / 2, y = cy - h / 2;
-        ctx.save();
-        ctx.globalAlpha = 1;
-        if (st.rot) { ctx.translate(cx, cy); ctx.rotate(st.rot); ctx.translate(-cx, -cy); }
-        const gr = ctx.createLinearGradient(0, y, 0, y + h);
-        gr.addColorStop(0, C.acc2); gr.addColorStop(1, C.acc);
-        ctx.fillStyle = gr;
-        if (hp > 0.01) {
-          const R = e.w * 0.62, ccy = y + h + R * (0.25 + (1 - hp) * 2);
-          rrect(x, y, e.w, h, r); ctx.clip();
-          ctx.shadowBlur = 0;
-          ctx.beginPath(); ctx.rect(x - 4, y - 4, e.w + 8, h + 8); ctx.moveTo(cx + R, ccy); ctx.arc(cx, ccy, R, 0, Math.PI * 2);
-          ctx.fill('evenodd');
-        } else { rrect(x, y, e.w, h, r); ctx.fill(); }
-        ctx.restore();
-        // блик
-        if (st.open > 0.5 && hp < 0.3) {
-          ctx.globalAlpha = 0.35 * st.open; ctx.fillStyle = '#fff';
-          rrect(x + e.w * 0.2, y + h * 0.1, e.w * 0.22, Math.min(h * 0.22, e.w * 0.7), e.w * 0.11);
-          ctx.fill();
-        }
-      }
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const eyesBox = () => ({ cx: W * .67, cy: H * .41, scale: Math.min(W * .32, H * 1.06, 285) / 1080 });
+    function drawBoryaEyes(box, face, lx, ly, blink, tilt = 0) {
+      ctx.save();
       ctx.globalAlpha = 1;
+      ctx.translate(box.cx, box.cy);
+      ctx.scale(box.scale, box.scale);
+      ctx.rotate(tilt);
+      const glow = ctx.createLinearGradient(0, -251.75, 0, 251.75);
+      glow.addColorStop(0, '#fff88c');
+      glow.addColorStop(1, '#ffcf37');
+      for (const side of [-1, 1]) {
+        const i = side < 0 ? 0 : 4;
+        const top = -251.75 + Math.min(100, face[i] + blink * 96) * 5.035;
+        const bottom = 251.75 - face[i+2] * 5.035;
+        ctx.save();
+        ctx.translate(side * 295.5, 0);
+        ctx.beginPath();
+        ctx.rect(-160.25, -251.75, 320.5, 503.5);
+        ctx.rect(side < 0 ? -232.25 : 160.25, -138.25, 72, 276.5);
+        ctx.clip();
+        for (const [edge, degrees, dir] of [[top, face[i+1], 1], [bottom, face[i+3], -1]]) {
+          const slope = Math.tan(degrees * Math.PI / 180);
+          ctx.beginPath();
+          ctx.moveTo(-300, edge - 300 * slope);
+          ctx.lineTo(300, edge + 300 * slope);
+          ctx.lineTo(300, 600 * dir);
+          ctx.lineTo(-300, 600 * dir);
+          ctx.clip();
+        }
+        ctx.fillStyle = glow;
+        ctx.fillRect(-233, -251.75, 466, 503.5);
+        const w = (231 - 203 * face[10]) * face[8], h = (248 + 45 * face[10]) * face[8];
+        const limit = (320.5 - w) / 2;
+        const x = clamp(clamp(lx * 45 - side * 4.7, -44.75, 44.75), -limit - (side < 0 ? 72 : 0), limit + (side > 0 ? 72 : 0));
+        const y = ly * 78 - face[9];
+        ctx.fillStyle = '#17131b';
+        ctx.fillRect(x - w/2, y - h/2, w, h);
+        ctx.fillStyle = '#29202b';
+        ctx.fillRect(x - w/2, y, w, h/2);
+        const size = Math.min(.22 * w * clamp((w - 240) / 40, 0, 1), .8 * Math.min(w,h));
+        if (size > 0) for (const d of [-1, 1]) {
+          const z = size * (d < 0 ? 1 : .45);
+          ctx.fillStyle = '#fffaf0';
+          ctx.fillRect(x + d * .225 * (w - z) - z/2, y + d * .225 * (h - z) - z/2, z, z);
+        }
+        ctx.restore();
+      }
+      ctx.restore();
     }
-    const lunieyes = () => {
-      const w = Math.max(14, Math.min(H * 0.17, W * 0.07, 50));
-      return { w, gap: w * 0.95, cx: W * 0.73, cy: H * 0.44 };
-    };
-    const Luni = {
-      every: 1000 / 60, live: true, flat: false,
+
+    const Borya = {
+      every: 1000 / 60,
       reset() {
-        this.t = 0; this.lx = this.ly = 0; this.tx = this.ty = 0; this.nextLook = 1; this.nextBlink = 2;
-        this.blinkT = -1; this.dbl = false; this.mood = 'idle'; this.moodT = 0; this.nextMood = 6;
-        this.open = 1; this.happy = 0; this.tall = 1; this.tilt = 0; this.tiltT = 0;
+        this.face = faces.idle.slice();
+        this.mood = 'idle';
+        this.t = this.until = this.lx = this.ly = this.tx = this.ty = this.blink = 0;
+        this.lastInput = performance.now();
+        this.nextBlink = rand(2, 4);
+        this.nextMood = rand(5, 9);
+        this.nextLook = 1.5;
+      },
+      react(mood, duration) {
+        this.mood = mood;
+        this.until = this.t + duration;
+        this.nextMood = this.until + rand(5, 10);
+        this.nextBlink = this.until + rand(1, 3);
+        this.blink = 0;
+      },
+      input(event) {
+        if (!this.face || !W) return;
+        this.lastInput = performance.now();
+        const wake = this.mood === 'asleep';
+        if (wake || this.mood === 'sad') this.react(wake ? 'surprised' : 'idle', .65);
+        if (!event.type.startsWith('pointer')) return;
+        const r = canvas.getBoundingClientRect(), box = eyesBox();
+        const x = event.clientX - r.left - box.cx, y = event.clientY - r.top - box.cy;
+        this.tx = clamp(x / (W * .33), -1, 1);
+        this.ty = clamp(y / (H * .75), -1, 1);
+        this.nextLook = this.t + 2;
+        if (event.type !== 'pointerdown' || event.button !== 0 || event.target.closest?.('button, .srv-pop')) return;
+        const dx = Math.abs(x) / box.scale - 295.5, dy = Math.abs(y) / box.scale;
+        if ((Math.abs(dx) <= 160.25 && dy <= 251.75) || (dx >= 160.25 && dx <= 232.25 && dy <= 138.25)) {
+          this.react('angry', 1.45);
+        }
       },
       step() {
         const dt = this.every / 1000;
         this.t += dt;
-        if ((this.nextLook -= dt) <= 0 && this.mood !== 'sleep') {
-          this.tx = rand(-1, 1); this.ty = rand(-0.8, 0.8);
-          if (Math.random() < 0.3) this.tx = this.ty = 0;
-          this.nextLook = rand(0.8, 2.8);
+        const idle = (performance.now() - this.lastInput) / 1000;
+        if (idle >= 60) this.mood = 'asleep';
+        else if (idle >= 20) this.mood = 'sad';
+        else if (this.t > this.until) {
+          this.mood = 'idle';
+          if (this.t >= this.nextMood) this.react(pick(['curious', 'cat', 'squint']), rand(.55, 1.15));
         }
-        if ((this.nextBlink -= dt) <= 0 && this.mood !== 'sleep') {
-          this.blinkT = 0; this.dbl = Math.random() < 0.25; this.nextBlink = rand(2, 5);
+        if (this.t >= this.nextLook) {
+          this.tx = rand(-.85, .85); this.ty = rand(-.33, .33);
+          this.nextLook = this.t + rand(1.4, 3.5);
         }
-        if (this.blinkT >= 0) {
-          this.blinkT += dt;
-          if (this.blinkT > 0.2) { if (this.dbl) { this.dbl = false; this.blinkT = 0; } else this.blinkT = -1; }
+        this.lx += (this.tx - this.lx) * .22;
+        this.ly += (this.ty - this.ly) * .22;
+        const sleeping = this.mood === 'asleep';
+        if (this.t >= this.nextBlink) {
+          this.blink = sleeping ? 0 : .233;
+          this.nextBlink = this.t + (Math.random() < .12 ? .36 : rand(2.5, 5.5));
         }
-        if ((this.nextMood -= dt) <= 0) {
-          this.mood = pick(['happy', 'surprise', 'sleep', 'tilt', 'dance', 'dance']); this.moodT = this.mood === 'sleep' ? rand(9, 13) : this.mood === 'dance' ? rand(7, 10) : rand(3, 4.5);
-          if (this.mood === 'surprise') { this.tx = this.ty = 0; }
-          this.nextMood = this.moodT + rand(14, 26);
-        }
-        if (this.moodT > 0 && (this.moodT -= dt) <= 0) this.mood = 'idle';
-        const m = this.mood, k = Math.min(1, dt * 9);
-        let open = 1, happy = 0, tall = 1, tilt = 0, rot = 0;
-        if (m === 'dance') rot = Math.sin(this.t * 4) * 0.24;
-        this.rot = (this.rot || 0) + (rot - (this.rot || 0)) * k;
-        if (this.blinkT >= 0) open = Math.abs(this.blinkT / 0.1 - 1) * 0.96 + 0.04;
-        if (m === 'happy') happy = 1;
-        else if (m === 'surprise') tall = 1.12;
-        else if (m === 'sleep') { open = 0.08; this.tx = this.ty = 0; tilt = 0; }
-        else if (m === 'tilt') { tilt = Math.sin(this.t * 6) * 1.2; }
-        else if (m === 'dance') {
-          // танец: наклоны и сдвиг вбок в такт, взгляд ходит из стороны в сторону (без движения вверх-вниз)
-          this.tx = Math.sin(this.t * 4) * 0.9; this.ty = -0.2; this.nextLook = 0.3;
-        }
-        this.open += (open - this.open) * (m === 'sleep' ? Math.min(1, dt * 2.5) : Math.min(1, dt * 26));
-        this.happy += (happy - this.happy) * k;
-        this.tall += (tall - this.tall) * k;
-        this.tilt += (tilt - this.tilt) * k;
-        this.lx += (this.tx - this.lx) * Math.min(1, dt * 12);
-        this.ly += (this.ty - this.ly) * Math.min(1, dt * 12);
+        this.blink = Math.max(0, this.blink - dt);
+        const target = faces[this.mood];
+        for (let i = 0; i < target.length; i++) this.face[i] += (target[i] - this.face[i]) * (sleeping ? .07 : .22);
       },
       draw() {
-        if (!this.open && this.open !== 0) this.reset();
-        const e = lunieyes();
-        const float = Math.sin(this.t * 1.6) * e.w * 0.06;
-        e.cy += float;
-        if (this.mood === 'dance') {
-          e.cy -= float;
-          e.cx += Math.sin(this.t * 4) * e.w * 0.5;
-        }
-        drawLuniEyes(e, this);
-        if (this.mood === 'dance') {
-          ctx.fillStyle = C.acc2; ctx.textAlign = 'center';
-          for (let i = 0; i < 4; i++) {
-            const p = ((this.t * 0.45 + i / 4) % 1), side = i % 2 ? 1 : -1;
-            ctx.globalAlpha = Math.sin(p * Math.PI) * 0.85;
-            ctx.font = `700 ${Math.round(e.w * (0.7 + (i % 3) * 0.15))}px sans-serif`;
-            ctx.fillText(i % 2 ? '♪' : '♫', e.cx + side * (e.gap / 2 + e.w * 1.6 + p * e.w * 1.2 + (i % 3) * e.w * 0.3) + Math.sin(p * 9 + i) * e.w * 0.25, e.cy - e.w * 0.3 - p * e.w * 2.4);
-          }
-          ctx.textAlign = 'start'; ctx.globalAlpha = 1;
-        }
-        if (this.mood === 'sleep') {
-          ctx.fillStyle = C.text; ctx.textAlign = 'center';
+        const box = eyesBox();
+        if (this.mood === 'asleep') {
+          box.cy += 3 * Math.sin(this.t * 2);
+          ctx.save();
+          ctx.fillStyle = '#ffdf59';
           for (let i = 0; i < 3; i++) {
-            const p = ((this.t * 0.5 + i / 3) % 1);
-            ctx.globalAlpha = (1 - p) * 0.6; ctx.font = `700 ${Math.round(e.w * (0.35 + i * 0.12))}px sans-serif`;
-            ctx.fillText('z', e.cx + e.gap / 2 + e.w * 1.6 + p * e.w * 0.6 - e.w * 3.4, e.cy - e.w * 0.6 - p * e.w * 1.6);
+            const p = (this.t * .45 + i / 3) % 1;
+            ctx.globalAlpha = Math.sin(p * Math.PI);
+            ctx.font = 'bold ' + Math.round(box.scale * (50 + p * 55)) + 'px monospace';
+            ctx.fillText('z', box.cx + box.scale * (375 + p * 150), box.cy - box.scale * (35 + p * 295));
           }
-          ctx.textAlign = 'start'; ctx.globalAlpha = 1;
+          ctx.restore();
         }
+        drawBoryaEyes(box, this.face, this.lx, this.ly, Math.sin(Math.PI * this.blink / .233));
       }
     };
 
-    // Пасхалка фона «Луни»: «Лови светлячков» - Луни следит за курсором, ест светлячков и пугается искр
-    const LuniGame = Object.assign({}, gameBase, {
+    // Сохраняем прежние ключи настроек и рекорда для существующих профилей.
+    const BoryaGame = Object.assign({}, gameBase, {
       cursor: 'none', best: loadNum('mgl.luniBest'),
       reset() { this.inited = W > 0; if (!this.eyes) this.newRound(); },
       start() { gameBase.start.call(this); this.newRound(); },
@@ -5853,7 +5561,7 @@
         this.px = W * 0.3; this.py = H * 0.5; this.mouse = null;
         this.score = 0; this.lives = 3; this.flies = []; this.sparks = []; this.parts = [];
         this.spawnT = 0.3; this.sparkT = 4; this.t = 0; this.over = false; this.waiting = true; this.cheat = false;
-        this.eyes = { lx: 0, ly: 0, open: 1, happy: 0, tall: 1, tilt: 0 }; this.mood = 0; this.blinkT = 2; this.hurt = 0;
+        this.eyes = { lx: 0, ly: 0, open: 1, tilt: 0 }; this.mood = 0; this.blinkT = 2; this.hurt = 0;
         this.pushScore();
       },
       pushScore() { hud([['Рекорд', this.best], ['Счёт', this.score || 0], ['Жизни', '♥'.repeat(Math.max(0, this.lives || 0)) || '-']]); },
@@ -5868,7 +5576,7 @@
         if (type === 'pointerdown') this.press();
       },
       step() {
-        const dt = this.every / 1000, E = this.eyes, e = lunieyes();
+        const dt = this.every / 1000, E = this.eyes, e = eyesBox();
         this.parts = this.parts.filter(p => (p.life -= dt) > 0);
         for (const p of this.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.94; p.vy *= 0.94; }
         let ax = 0, ay = 0;
@@ -5884,10 +5592,7 @@
         if (this.blink > 0) { this.blink -= dt; open = Math.abs(this.blink / 0.1 - 1) * 0.96 + 0.04; }
         if (this.mood > 0) this.mood -= dt;
         if (this.hurt > 0) this.hurt -= dt;
-        const happy = this.mood > 0 && this.hurt <= 0 ? 1 : 0, tall = this.hurt > 0 ? 1.15 : 1;
         E.open += (open - E.open) * Math.min(1, dt * 26);
-        E.happy += (happy - E.happy) * Math.min(1, dt * 14);
-        E.tall += (tall - E.tall) * Math.min(1, dt * 14);
         E.tilt = this.hurt > 0 ? Math.sin(this.t * 40) * 0.8 : E.tilt * 0.8;
         if (this.waiting || this.over) return;
         this.t += dt;
@@ -5934,8 +5639,8 @@
         });
       },
       draw() {
-        const e = lunieyes();
-        drawLuniEyes(e, this.eyes);
+        const face = this.hurt > 0 ? faces.startled : this.mood > 0 ? faces.happy : faces.idle;
+        drawBoryaEyes(eyesBox(), face, this.eyes.lx, this.eyes.ly, 1 - this.eyes.open, this.eyes.tilt * .12);
         for (const f of this.flies) {
           const a = Math.min(1, f.life) * (0.65 + 0.35 * Math.sin(f.ph));
           ctx.shadowColor = C.warm2; ctx.shadowBlur = 12;
@@ -5948,11 +5653,17 @@
         const blink = this.hurt > 0 && Math.floor(this.hurt * 14) % 2;
         if (!blink) { ctx.shadowColor = C.text; ctx.shadowBlur = 14; dot(this.px, this.py, 7, C.text, 1); ctx.shadowBlur = 0; }
         if (this.waiting) overlay('Лови светлячков', 'мышь / WASD - двигаться · избегай красных искр · пробел - старт');
-        else if (this.over) overlay('Луни наелась!', `Поймано ${this.score} · пробел - заново`);
+        else if (this.over) overlay('Боря наелся!', `Поймано ${this.score} · пробел - заново`);
       }
     });
 
-    const SCENES = { snake: Snakes, land: Landscape, dots: DotFont, luni: Luni, dino: Dino, pong: Pong, dodge: Dodge, paint: Paint, lunigame: LuniGame };
+    for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
+      document.addEventListener(type, event => {
+        if (scene === Borya && canvas?.isConnected) Borya.input(event);
+      }, { capture: true, passive: true });
+    }
+
+    const SCENES = { snake: Snakes, land: Landscape, dots: DotFont, luni: Borya, dino: Dino, pong: Pong, dodge: Dodge, paint: Paint, lunigame: BoryaGame };
 
     function resize() {
       const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -7056,35 +6767,79 @@
     });
   }
 
-  function normTgUsername(v) {
-    return String(v || '').trim().replace(/^@+/, '').toLowerCase();
+  let accountState, loginPending = false;
+  function currentAccount() {
+    return accountState?.profiles.find(p => p.id === accountState.active);
   }
-  async function loadMglRegistry() {
+  function accountLabel(p) {
+    if (p?.provider !== 'ely') return 'Локальный аккаунт';
+    return 'Ely.by · ' + ({ ready: 'Вход выполнен', expired: 'Войдите снова',
+      unavailable: 'Нет связи' }[p.status] || 'Проверяем вход…');
+  }
+  async function accountCommand(action, value) {
     const ipc = getIpc();
-    const url = NEWS_URL + '?t=' + Date.now();
-    let data = null;
+    if (!ipc) return toast('Доступно в приложении');
     try {
-      if (ipc) data = await ipc.invoke('fetch-json', url);
-      else { const r = await fetch(url, { cache: 'no-store' }); data = await r.json(); }
-    } catch (e) { data = null; }
-    if (!data) return null;
-    return Array.isArray(data.registrations_meta) ? data.registrations_meta : [];
+      const data = await ipc.invoke('accounts', action, value);
+      if (data.error) { toast(data.error); applyAccountStatus(); return false; }
+      setProfiles(data);
+      return true;
+    } catch { toast('Не удалось загрузить аккаунты'); return false; }
   }
-  // Подписи статуса аккаунта: «Зарегистрирован» после входа, иначе локальный режим
+  function setProfiles(data) {
+    accountState = data;
+    UiBus.emit('accounts:changed', {});
+    const active = currentAccount();
+    D.settings.username = D.profile.name = active.name;
+    applyAccountStatus();
+    updateAvatars();
+  }
   function applyAccountStatus() {
-    const auth = (D.settings && D.settings.mglAuth) || null;
-    const registered = !!auth;
-    const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
-    setText('profile-sub', registered ? 'Зарегистрирован' : 'Локальный аккаунт');
-    setText('account-title', registered ? 'Зарегистрирован' : 'Войдите в аккаунт');
-    setText('account-status', registered ? 'Зарегистрирован' : 'Оффлайн-режим');
-    setText('acc-mgl-status-tg', registered && auth.tgUsername ? '@' + auth.tgUsername : '');
-    const form = document.getElementById('acc-mgl-form');
-    const status = document.getElementById('acc-mgl-status');
-    if (form) form.classList.toggle('hidden', registered);
-    if (status) status.classList.toggle('hidden', !registered);
+    const active = currentAccount();
+    const name = active?.name || D.profile.name;
+    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    set('profile-name', name);
+    set('profile-sub', accountLabel(active));
+    set('account-title', name);
+    set('account-status', accountLabel(active));
+    set('account-uid', D.settings?.userId || '');
+    set('profile-login', loginPending ? 'Отменить вход' : 'Войти через Ely.by');
+    set('profile-note', accountState?.damaged ? 'Файл accounts.json повреждён. Исходный файл сохранён.' :
+      loginPending ? 'Завершите вход в браузере.' : active?.provider === 'ely'
+        ? 'Этот профиль используется для всех версий и сборок.' : '');
+    for (const field of document.querySelectorAll('#launch-user, #set-username')) {
+      field.value = name;
+      field.readOnly = active?.provider === 'ely';
+    }
+    const list = document.getElementById('profiles-list');
+    if (!list || !active) return;
+    const locals = accountState.profiles.filter(p => p.provider === 'local').length;
+    list.innerHTML = accountState.profiles.map(p => {
+      const selected = p.id === active.id;
+      return `<div class="profile-entry ${selected ? 'active' : ''}" data-profile="${escapeHtml(p.id)}">
+        <button class="profile-select" data-action="select" aria-pressed="${selected}">
+          <img src="assets/icons/steve.png" alt="">
+          <span><b translate="no">${escapeHtml(p.name)}</b><small>${accountLabel(p)}</small></span>
+          ${selected ? '<strong>✓</strong>' : ''}
+        </button>
+        ${p.provider === 'ely' ? '<button data-action="refresh" title="Обновить профиль" aria-label="Обновить профиль">↻</button>' : ''}
+        ${p.provider === 'ely' || locals > 1 ? '<button data-action="remove" title="Удалить профиль" aria-label="Удалить профиль">×</button>' : ''}
+      </div>`;
+    }).join('');
+    for (const row of list.children) {
+      const p = accountState.profiles.find(a => a.id === row.dataset.profile);
+      if (p.provider === 'ely') elyFace(p).then(src => { row.querySelector('img').src = src; });
+      else row.querySelector('img').src = localFace;
+    }
   }
-
+  function bindNickname(field) {
+    if (!field) return;
+    field.readOnly = currentAccount()?.provider === 'ely';
+    field.addEventListener('change', () => {
+      if (!getIpc()) saveSettings({ username: field.value });
+      else accountCommand('rename', field.value);
+    });
+  }
   function initAccountPopup() {
     const btn = document.getElementById('rail-account');
     const pop = document.getElementById('account-pop');
@@ -7092,98 +6847,43 @@
     const place = () => {
       const r = btn.getBoundingClientRect();
       pop.style.left = (r.right + 10) + 'px';
-      pop.style.bottom = Math.max(10, window.innerHeight - r.bottom) + 'px';
+      pop.style.bottom = Math.max(10, Math.min(60, window.innerHeight - r.bottom)) + 'px';
     };
-    const refreshContent = () => {
-      const s = D.settings || {};
-      const uid = s.userId || 'user_0000_0000_0000_0000';
-      const nick = s.username || D.profile.name || 'Player';
-      const uidEl = document.getElementById('account-uid');
-      const nickEl = document.getElementById('account-nick');
-      const mglNickInput = document.getElementById('acc-mgl-nick');
-      if (uidEl) uidEl.textContent = uid;
-      if (nickEl) nickEl.textContent = nick;
-      if (mglNickInput && !mglNickInput.value) mglNickInput.value = nick;
-      applyAccountStatus();
-    };
-    const closeOnce = (e) => {
-      if (e && (e.target === btn || btn.contains(e.target) || pop.contains(e.target))) return;
-      pop.classList.add('hidden');
-      document.removeEventListener('click', closeOnce);
-    };
-    btn.addEventListener('click', (e) => {
+    btn.addEventListener('click', e => {
       e.stopPropagation();
-      const willOpen = pop.classList.contains('hidden');
-      if (willOpen) {
-        refreshContent();
-        place();
-        pop.classList.remove('hidden');
-        setTimeout(() => document.addEventListener('click', closeOnce), 0);
-      } else {
+      pop.classList.toggle('hidden');
+      if (!pop.classList.contains('hidden')) { place(); applyAccountStatus(); }
+    });
+    document.addEventListener('click', e => {
+      if (!pop.contains(e.target) && !btn.contains(e.target)) pop.classList.add('hidden');
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') pop.classList.add('hidden');
+    });
+    getIpc()?.on('accounts:changed', (_, data) => setProfiles(data));
+    document.getElementById('profile-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const field = document.getElementById('profile-nick');
+      if (await accountCommand('local', field.value)) field.value = '';
+    });
+    document.getElementById('profile-login').addEventListener('click', async () => {
+      if (loginPending) return accountCommand('cancel');
+      loginPending = true;
+      applyAccountStatus();
+      try { faces.clear(); await accountCommand('login'); }
+      finally { loginPending = false; applyAccountStatus(); }
+    });
+    document.getElementById('profiles-list').addEventListener('click', async e => {
+      const action = e.target.closest('button')?.dataset.action;
+      if (!action) return;
+      const id = e.target.closest('[data-profile]').dataset.profile;
+      if (action === 'remove') {
         pop.classList.add('hidden');
-        document.removeEventListener('click', closeOnce);
+        const name = accountState.profiles.find(p => p.id === id).name;
+        if (!await confirmDialog({ title: 'Удалить профиль', message: name + ' — удалить с этого устройства?', okText: 'Удалить', danger: true })) return;
       }
-    });
-    pop.querySelectorAll('[data-acc-tab]').forEach(tab =>
-      tab.addEventListener('click', (e) => {
-        e.stopPropagation();
-        pop.querySelectorAll('[data-acc-tab]').forEach(t => t.classList.toggle('active', t === tab));
-        pop.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== tab.dataset.accTab));
-      }));
-    const regBtn = document.getElementById('acc-mgl-register');
-    if (regBtn) regBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const ipc = getIpc(), url = 'https://t.me/mglauncherbot';
-      if (ipc) ipc.send('open-url', url); else window.open(url, '_blank');
-    });
-    const loginBtn = document.getElementById('acc-mgl-login');
-    if (loginBtn) loginBtn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const uid = (document.getElementById('acc-mgl-uid').value || '').trim();
-      const tg = normTgUsername(document.getElementById('acc-mgl-tg').value);
-      const nick = (document.getElementById('acc-mgl-nick').value || '').trim();
-      if (!uid) { toast('Введите UID'); return; }
-      if (!tg) { toast('Введите Telegram username'); return; }
-      loginBtn.disabled = true;
-      try {
-        const registry = await loadMglRegistry();
-        if (!registry) { toast('Не удалось загрузить базу MGL, проверьте интернет'); return; }
-        const member = registry.find(m =>
-          String(m.launcher_id || '').trim().toLowerCase() === uid.toLowerCase() &&
-          normTgUsername(m.tg_username) === tg);
-        if (!member) { toast('UID и Telegram не совпадают с базой MGL'); return; }
-        saveSettings({
-          userId: member.launcher_id,
-          username: nick || member.tg_username,
-          mglAuth: { uid: member.launcher_id, tgId: member.tg_id, tgUsername: member.tg_username }
-        });
-        applyAccountStatus();
-        refreshContent();
-        toast('MGL: вход выполнен как @' + member.tg_username);
-      } finally {
-        loginBtn.disabled = false;
-      }
-    });
-    const logoutBtn = document.getElementById('acc-mgl-logout');
-    if (logoutBtn) logoutBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      saveSettings({ mglAuth: null });
-      applyAccountStatus();
-      refreshContent();
-      toast('MGL: вы вышли из аккаунта');
-    });
-    const offBtn = document.getElementById('acc-mgl-offline');
-    if (offBtn) offBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const nick = (document.getElementById('acc-mgl-nick').value || '').trim();
-      if (nick) { saveSettings({ username: nick }); refreshContent(); }
-      pop.classList.add('hidden');
-      toast('Оффлайн-режим: ' + (nick || 'Player'));
-    });
-    const mjBtn = document.getElementById('acc-mj-login');
-    if (mjBtn) mjBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toast('Microsoft OAuth - в следующем обновлении');
+      if (action === 'refresh' || action === 'remove') faces.delete(id);
+      await accountCommand(action, id);
     });
     // клик по UID - скопировать
     const uidEl = document.getElementById('account-uid');
@@ -7439,6 +7139,7 @@
     });
     document.querySelector('.profile-card').addEventListener('click', () => setView('skins'));
     initAccountPopup();
+    if (getIpc()) accountCommand('get');
     const ipc = getIpc();
     document.getElementById('minimize-btn').addEventListener('click', () => ipc && ipc.send('minimize-window'));
     document.getElementById('close-btn').addEventListener('click', () => ipc && ipc.send('close-window'));
@@ -7727,7 +7428,7 @@
   window.MGL_Downloads = Downloads;
 
   window.MGL_UI = {
-    D, views, TITLES, RAIL_DEFS, I, bus: UiBus, content,
+    D, views, updateAvatars, renderSkinFace, currentAccount, TITLES, RAIL_DEFS, I, bus: UiBus, content,
     setView, get currentView() { return currentView; }, refresh: () => currentView && setView(currentView),
     toast, notify, showModal, appConfirm, confirmDialog, confirmRemoveContent, escapeHtml, saveSettings, getIpc, fmtBytes, copyText,
     renderRail, renderInstances, hideInstMenu, doLaunch, verLabel, Downloads,

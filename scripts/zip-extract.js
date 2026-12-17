@@ -38,7 +38,7 @@ function listEntries(buf) {
   return entries;
 }
 
-function readFile(buf, entry) {
+function readFile(buf, entry, maxOutputLength) {
   const p = entry.localHeaderOffset;
   if (buf.readUInt32LE(p) !== LFH_SIG) throw new Error('Повреждён LFH');
   const nameLen = buf.readUInt16LE(p + 26);
@@ -46,7 +46,7 @@ function readFile(buf, entry) {
   const dataStart = p + 30 + nameLen + extraLen;
   const raw = buf.slice(dataStart, dataStart + entry.csize);
   if (entry.method === 0) return raw;
-  if (entry.method === 8) return zlib.inflateRawSync(raw);
+  if (entry.method === 8) return zlib.inflateRawSync(raw, { maxOutputLength });
   throw new Error('Неподдерживаемый метод сжатия: ' + entry.method);
 }
 function extractAll(buf, targetDir, excludePrefix = []) {

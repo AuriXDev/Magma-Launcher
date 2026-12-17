@@ -39,7 +39,6 @@ class LauncherSettings {
       crashReports: true,   // сохранять локальные отчёты о сбоях (%APPDATA%/magma-launcher/crash-reports)
       crashSeenTs: 0,       // время последнего просмотренного отчёта (бейдж «новые отчёты»)
       logKeepDays: 0,       // автоочистка логов/crash-reports игры старше N дней (0 - не удалять; включается вручную)
-      mglAuth: null         // null = локальный режим; {uid, tgId, tgUsername} после входа по базе MGL
     };
     this.data = { ...this.defaults };
     this.load();
