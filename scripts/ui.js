@@ -52,7 +52,7 @@
 
   const NEWS_URL = 'https://gist.githubusercontent.com/AuriXDev/664e23438029adb3993d89fa2213dbfe/raw/data.json';
   const NEWS_REFRESH_MS = 20 * 60 * 1000;
-  const LAUNCHER_VERSION = '2.1.0-alpha.3.1';
+  const LAUNCHER_VERSION = '2.1.0-alpha.4';
   let _newsItems = [];
   let _newsLoaded = false;
   let _remoteMeta = { latestVersion: null, updateRepo: null };
@@ -75,6 +75,14 @@
         data = await r.json();
       }
       if (!data) return _newsItems;
+      if (ipc && data.magma_fun?.ip && data.magma_fun.ip !== '-') {
+        try {
+          if (await ipc.invoke('srv:syncMagmaFun', data.magma_fun.ip)) {
+            D.servers = await ipc.invoke('mc:getServers');
+            if (currentView === 'servers') setView('servers');
+          }
+        } catch (err) { console.warn('Magma Fun', err.message); }
+      }
       _remoteMeta = {
         latestVersion: data.latest_version != null ? String(data.latest_version).trim() : null,
         updateRepo: data.update_repo || null
@@ -659,7 +667,7 @@
   function remoteServerRow(s, kind) {
     return `
       <div class="lib-row srv-row" data-remote="${kind}" data-id="${escapeHtml(s.id || '')}" data-ip="${escapeHtml(s.ip || '')}" data-name="${escapeHtml(s.name || s.ip || '')}">
-        <img class="lib-icon srv-favicon" data-ping-icon src="${artFor((s.name || '') + (s.ip || ''))}" alt="">
+        <img class="lib-icon srv-favicon" ${s.magma ? '' : 'data-ping-icon'} src="${s.magma ? 'assets/images/logo.jpg' : artFor((s.name || '') + (s.ip || ''))}" alt="">
         <div class="lib-main">
           <div class="lib-name">${escapeHtml(s.name || s.ip)}</div>
           <div class="srv-motd" data-ping-motd></div>
@@ -675,6 +683,14 @@
   }
   const SRV_STATE_LABEL = { stopped: 'Оффлайн', starting: 'Запуск…', running: 'Онлайн', stopping: 'Остановка…' };
   const SERVER_CORE_NAMES = { vanilla: 'Vanilla', paper: 'Paper', purpur: 'Purpur', fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge' };
+  const authNames = { local:'Локальный', ely:'Ely.by', official:'Официальный Minecraft' };
+  function authField(mode = 'local', edit = false) {
+    return `<div class="field srv-auth-field"><label class="field-label" for="srv-auth">Авторизация игроков</label>
+      <select id="srv-auth">${Object.entries(authNames).map(([k,name]) =>
+        `<option value="${k}" ${mode === k ? 'selected' : ''}>${name}</option>`).join('')}</select>
+      <div class="field-hint">Локальный режим не проверяет ники. Для Ely.by нужен совместимый клиент, для официального входа — лицензия Minecraft.</div>
+      ${edit ? '<div id="srv-auth-note" class="field-hint prop-note warn" hidden>Смена UUID может повлиять на инвентарь, права и белый список. Перед сменой режима лаунчер создаст резервную копию сервера.</div>' : ''}</div>`;
+  }
   function managedServerItem(s) {
     const st = serverState(s.id);
     const rt = srvRuntime(s.id);
@@ -685,7 +701,7 @@
         <div class="lib-row server-head">
           <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
           <img class="lib-icon" src="${artFor('mgl' + s.id)}" alt="">
-          <div class="lib-main"><div class="lib-name">${escapeHtml(s.name)} <span class="managed-badge">управляемый</span></div>
+          <div class="lib-main"><div class="lib-name">${escapeHtml(s.name)} <span class="managed-badge">${authNames[s.authMode] || authNames.local}</span></div>
             <div class="lib-meta"><span>${SERVER_CORE_NAMES[s.core] || 'Vanilla'} ${escapeHtml(s.mcVersion)}</span><span class="sep">·</span><span>${s.memory || 1024} МБ</span>
               <span class="sep">·</span><span class="js-port" title="Адрес для подключения из локальной сети">${escapeHtml(managedAddress(s.id))}</span>
               <span class="js-uptime">${rt.state === 'running' && rt.startedAt ? '· ' + formatPlaytime(Math.round((Date.now() - rt.startedAt) / 1000)) : ''}</span>
@@ -955,7 +971,8 @@
     },
 
     servers() {
-      const custom = D.customServers || [];
+      const custom = (D.customServers || []).map(s => (D.servers || []).some(d => d.magma && normIp(d.ip) === normIp(s.ip))
+        ? { ...s, name:'Magma Fun', magma:true } : s);
       const managed = D.managedServers || [];
       const vanilla = (D.servers || []).filter(s => !custom.some(c => normIp(c.ip) === normIp(s.ip)));
       const customRows = custom.length ? custom.map(s => remoteServerRow(s, 'custom')).join('') : '';
@@ -1881,7 +1898,21 @@
     hist.unshift({ name: name || ip, ip, ts: Date.now() });
     D.settings = { ...(D.settings || {}), serverHistory: hist.slice(0, 20) };
   }
-  function quickJoin(ip, name) {
+  function quickJoin(ip, name, managed) {
+    const target = managed || (D.managedServers || []).find(s => {
+      const rt = srvRuntime(s.id);
+      return rt.state === 'running' && [managedAddress(s.id), 'localhost:' + rt.port, '127.0.0.1:' + rt.port].some(addr => normIp(addr) === normIp(ip));
+    });
+    function compatible() {
+      if (target?.authMode === 'ely' && currentAccount()?.provider !== 'ely') {
+        toast('Для этого сервера выберите аккаунт Ely.by'); return false;
+      }
+      if (target?.authMode === 'official') {
+        toast('Нужен клиент с официальным входом Minecraft. Скопируйте адрес сервера.'); return false;
+      }
+      return true;
+    }
+    if (!compatible()) return;
     const insts = D.instances || [];
     if (!insts.length) { toast('Сначала установите версию игры на главной'); return; }
     const last = lastPlayed();
@@ -1894,6 +1925,7 @@
         <div class="field-hint" id="qj-hint">Проверяю сервер…</div>`,
       okText: 'Играть',
       onOk: (m) => {
+        if (!compatible()) return false;
         const folder = m.querySelector('#qj-inst').value;
         rememberServer(name, ip);
         doLaunch(folder, undefined, { quickPlay: { type: 'multiplayer', value: ip, name: name || ip } });
@@ -1917,7 +1949,6 @@
     ['difficulty', 'Сложность', 'select', ['peaceful', 'easy', 'normal', 'hard']],
     ['hardcore', 'Хардкор', 'bool', 'false'],
     ['pvp', 'PvP', 'bool', 'true'],
-    ['online-mode', 'Лицензионный режим (online-mode)', 'bool', 'true'],
     ['white-list', 'Белый список', 'bool', 'false'],
     ['enforce-whitelist', 'Кикать не из белого списка', 'bool', 'false'],
     ['allow-flight', 'Разрешить полёт', 'bool', 'false'],
@@ -1952,7 +1983,7 @@
     const ipc = getIpc();
     const res = ipc ? await ipc.invoke('srv:readProps', srv.id) : { exists: false, props: {} };
     const props = res.props || {};
-    const known = new Set(PROP_DEFS.map(d => d[0]));
+    const known = new Set(['online-mode','mgl-auth', ...(res.authMode === 'ely' ? ['enforce-secure-profile'] : []), ...PROP_DEFS.map(d => d[0])]);
     const original = {};
     const row = (key, label, type, opt) => {
       const value = key in props ? String(props[key]) : (type === 'select' ? opt[0] : String(opt == null ? '' : opt));
@@ -1982,7 +2013,8 @@
           <div class="field"><label class="field-label">Бэкап каждые N ч (0 - выкл)</label><input type="number" id="mc-backup" min="0" max="168" value="${srv.backupHours || 0}"></div>
         </div>
         <div class="toggle-row"><div><div class="tl">Запускать вместе с лаунчером</div><div class="ts">Сервер стартует автоматически при открытии лаунчера</div></div><div class="switch ${srv.autoStart ? 'on' : ''}" id="mc-auto"></div></div>
-        <label class="toggle-row" for="mc-internet"><span><span class="tl">Доступ из интернета</span><br><span class="ts">Автоматический проброс TCP-порта через UPnP. Включает проверку аккаунтов Minecraft.</span></span><input type="checkbox" id="mc-internet" ${srv.internetAccess ? 'checked' : ''}></label>
+        ${authField(res.authMode, true)}
+        <label class="toggle-row" for="mc-internet"><span><span class="tl">Доступ из интернета</span><br><span class="ts">Автоматический проброс TCP-порта через UPnP. Требуется Ely.by или официальный вход.</span></span><input type="checkbox" id="mc-internet" ${srv.internetAccess ? 'checked' : ''}></label>
         <div class="field"><label class="field-label">Доп. JVM-аргументы</label><input type="text" id="mc-jvm" value="${escapeHtml(srv.jvmArgs || '')}" placeholder="-XX:+UseG1GC" spellcheck="false"></div>
         <div class="prop-section prop-section-row"><span>server.properties</span>
           <input type="text" id="prop-search" class="prop-search" placeholder="Поиск параметра…" spellcheck="false"></div>
@@ -2008,13 +2040,12 @@
         if (bad) { toast('Неверное значение: ' + bad); return false; }
         const internetAccess = m.querySelector('#mc-internet').checked;
         const internetChanged = internetAccess !== !!srv.internetAccess;
-        if (internetAccess && original['online-mode'] !== 'true') changed['online-mode'] = 'true';
-        else if (internetAccess && changed['online-mode'] === 'false') {
-          toast('Для доступа из интернета включите online-mode');
-          return false;
+        const authMode = m.querySelector('#srv-auth').value;
+        if (internetAccess && authMode === 'local') {
+          toast('Для доступа из интернета выберите Ely.by или официальный вход'); return false;
         }
-        if (Object.keys(changed).length) {
-          const r2 = await ipc.invoke('srv:writeProps', { id: srv.id, props: changed });
+        if (Object.keys(changed).length || authMode !== res.authMode) {
+          const r2 = await ipc.invoke('srv:writeProps', { id: srv.id, props: changed, authMode });
           if (!r2 || !r2.ok) { toast('Ошибка server.properties: ' + ((r2 && r2.error) || '')); return false; }
           const rt = srvRuntime(srv.id);
           if ('server-port' in changed) rt.port = +changed['server-port'];
@@ -2025,13 +2056,15 @@
           autoStart: m.querySelector('#mc-auto').classList.contains('on'), internetAccess };
         const r1 = await ipc.invoke('srv:updateManaged', { id: srv.id, patch });
         if (!r1 || !r1.ok) { toast('Ошибка: ' + ((r1 && r1.error) || '')); return false; }
-        Object.assign(srv, r1.entry);
+        Object.assign(srv, r1.entry, {authMode});
         setView('servers');
         toast(running && (internetChanged || Object.keys(changed).length) ? 'Сохранено - перезапустите сервер, чтобы применить' : 'Параметры сохранены');
         return true;
       }
     });
     const wrap = document.getElementById('app-modal');
+    const auth = wrap.querySelector('#srv-auth');
+    auth.onchange = () => { wrap.querySelector('#srv-auth-note').hidden = auth.value === res.authMode; };
     wrap.querySelectorAll('.prop-list .switch, #mc-auto').forEach(sw => sw.addEventListener('click', () => sw.classList.toggle('on')));
     const search = wrap.querySelector('#prop-search');
     search.addEventListener('input', () => {
@@ -2063,7 +2096,7 @@
           else if (act === 'copy') copyText(managedAddress(id), 'IP скопирован');
           else if (act === 'copy-internet' && srvRuntime(id).internet?.address) copyText(srvRuntime(id).internet.address, 'IP скопирован');
           else if (act === 'restart' || act === 'kill') srvAction(id, act);
-          else if (act === 'join') quickJoin('localhost:' + (srvRuntime(id).port || 25565), srv ? srv.name : 'Локальный сервер');
+          else if (act === 'join') quickJoin('localhost:' + (srvRuntime(id).port || 25565), srv ? srv.name : 'Локальный сервер', srv);
           else if (act === 'config') openManagedConfigModal(srv);
           else if (act === 'players') { if (window.MglExtras && srv) MglExtras.playersModal(srv); }
           else if (act === 'backup') {
@@ -2181,6 +2214,7 @@
           </select></div>
         <div class="field"><label for="crt-srv-ver" class="field-label">Версия Minecraft</label>
           <select id="crt-srv-ver" disabled><option value="">Загрузка…</option></select></div>
+        ${authField()}
         <div class="field"><label for="crt-srv-mem" class="field-label">Выделенная память (МБ)</label>
           <input type="number" id="crt-srv-mem" value="1024" min="512" step="256"></div>
         <div class="field-hint">EULA принимается автоматически при создании сервера.</div>
@@ -2206,7 +2240,7 @@
         };
         ipc.on('srv:createProgress', onProg);
         try {
-          const r = await ipc.invoke('srv:createManaged', { name, core, mcVersion, memory, requestId });
+          const r = await ipc.invoke('srv:createManaged', { name, core, mcVersion, memory, requestId, authMode:modal.querySelector('#srv-auth').value });
           if (!r.ok) throw new Error(r.error);
           D.managedServers = (D.managedServers || []).concat(r.entry);
           if (dialog.isConnected || !document.querySelector('#app-modal')) setView('servers');
@@ -7394,7 +7428,7 @@
   window.MGL_Downloads = Downloads;
 
   window.MGL_UI = {
-    D, views, updateAvatars, currentAccount, TITLES, RAIL_DEFS, I, bus: UiBus, content,
+    D, views, updateAvatars, renderSkinFace, currentAccount, TITLES, RAIL_DEFS, I, bus: UiBus, content,
     setView, get currentView() { return currentView; }, refresh: () => currentView && setView(currentView),
     toast, notify, showModal, appConfirm, confirmDialog, confirmRemoveContent, escapeHtml, saveSettings, getIpc, fmtBytes, copyText,
     renderRail, renderInstances, hideInstMenu, doLaunch, verLabel, Downloads,

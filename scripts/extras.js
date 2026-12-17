@@ -151,7 +151,7 @@ module.exports = function createExtras(d) {
     const live = !!(proc && proc.child && proc.state === 'running');
     const cmd = (c) => { try { proc.child.stdin.write(c + '\n'); } catch (e) {} };
     if (live) { cmd('save-off'); cmd('save-all flush'); await sleep(5000); }
-    const out = path.join(serverBackupDir(id), `${safeName(entry.name)}_${stamp()}.zip`);
+    const out = path.join(serverBackupDir(id), `${safeName(entry.name)}_${stamp()}_${Date.now()}.zip`);
     const zw = new ZipWriter(out);
     try {
       zw.addDir('', dir, (rel) => !/^(logs|crash-reports|cache|backups|server\.jar|session\.lock)(\/|$)/.test(rel) && !/(^|\/)session\.lock$/.test(rel));
@@ -338,5 +338,5 @@ module.exports = function createExtras(d) {
   }
   ipcMain.handle('crash:analyze', (e, text) => ({ ok: true, hints: analyzeCrash(text) }));
 
-  return { backupWorlds, onServerLine, onServerStopped, startScheduler, analyzeCrash };
+  return { backupWorlds, backupServer, onServerLine, onServerStopped, startScheduler, analyzeCrash };
 };

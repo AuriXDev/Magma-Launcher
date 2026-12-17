@@ -72,8 +72,9 @@ async function check() {
   }
   await pointer('pointermove',true);
   assert.equal(await js('borya.mood'),'surprised');
-  await js('MglHeroScenes.tick(5)');
-  assert(await js('borya.lx>0'));
+  // После сна зрачки могут начинать движение у противоположного края.
+  assert(await js('borya.tx>0'));
+  assert(await js('MglHeroScenes.tick(25); Math.abs(borya.lx-borya.tx)<.01'));
   await js("for(let i=0;i<5;i++)document.querySelector('.hero').click()");
   assert(await js("!!document.querySelector('.hero.game') && MglHeroScenes.scenes.lunigame.playing"));
   await delay(650);
