@@ -1915,7 +1915,7 @@ body.update-prompt-open .splash{ -webkit-app-region: no-drag; }
 /* ---------- Анимированные сцены hero (змейки / пейзаж / точечный шрифт) ---------- */
 .hero.scene-mode .hero-anim{ display:none; }
 .hero-scene{ position:absolute; inset:0; width:100%; height:100%; z-index:2; pointer-events:none; }
-.hero-mode-pick{ min-width: 210px; }
+.hero-mode-pick{ min-width: 268px; }
 
 /* ---------- Плагины (scripts/plugins.js) ---------- */
 .plugins-view .page-head-row > button{ display:inline-flex; align-items:center; gap:7px; }

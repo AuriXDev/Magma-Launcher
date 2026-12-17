@@ -52,7 +52,7 @@
 
   const NEWS_URL = 'https://gist.githubusercontent.com/AuriXDev/664e23438029adb3993d89fa2213dbfe/raw/data.json';
   const NEWS_REFRESH_MS = 20 * 60 * 1000;
-  const LAUNCHER_VERSION = '2.1.0-alpha.3';
+  const LAUNCHER_VERSION = '2.1.0-alpha.3.1';
   let _newsItems = [];
   let _newsLoaded = false;
   let _remoteMeta = { latestVersion: null, updateRepo: null };
@@ -3504,7 +3504,7 @@
         ${custom ? `<span class="theme-actions"><span data-theme-edit="${id}" title="Изменить">${I.pencil}</span><span data-theme-del="${id}" title="Удалить">×</span></span>` : ''}
       </div>`;
   }
-  const HERO_MODES = [['anim', 'Градиент'], ['viz', 'Визуализатор звука'], ['snake', 'Змейки'], ['land', 'Пиксельный пейзаж'], ['dots', 'Точечный шрифт'], ['luni', 'Луни']];
+  const HERO_MODES = [['anim', 'Градиент'], ['viz', 'Визуализатор звука'], ['snake', 'Змейки'], ['land', 'Пиксельный пейзаж'], ['dots', 'Точечный шрифт'], ['luni', 'Боря (by Роберт До Нила)']];
   function customizationCardHtml() {
     const s = D.settings || {};
     if (!window.MglThemes) return '';
@@ -5375,130 +5375,151 @@
       }
     });
 
-    // ---------- Луни: глаза-капсулы (высота = 3 ширины), моргают и «живут»; обычные скруглённые формы, не точки ----------
-    const rrect = (x, y, w, h, r) => {
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
+    // Боря (by Роберт До Нила). Координаты и маски век из Borya-Eyes.html, холст 1080 × 540.
+    // Для каждого глаза: верх, наклон, низ, наклон. Затем масштаб зрачка, подъём и сужение.
+    const faces = {
+      idle:      [6, 0, 4, 0, 6, 0, 4, 0, 1, 0, 0],
+      curious:   [8.7, 0, 14, -1.1, 22, -10, 12, 4, 1, 0, 0],
+      cat:       [6, 0, 4, 0, 6, 0, 4, 0, 1, 0, 1],
+      squint:    [28, 0, 18, 0, 28, 0, 18, 0, 1, 0, 0],
+      angry:     [44, 24, 12, -6, 44, -24, 12, 6, .7424, -17, 0],
+      sad:       [18.8, -8.2, 10, 0, 18.8, 8.2, 10, 0, .945, -35, 0],
+      asleep:    [56, 0, 39, 0, 56, 0, 39, 0, 0, -35, 0],
+      surprised: [-2, 0, -2, 0, -2, 0, -2, 0, 1.35, 0, 0],
+      happy:     [4, 0, 29, -1, 4, 0, 29, 1, .917, 6, 0],
+      startled:  [-2, 0, -2, 0, -2, 0, -2, 0, .76, 0, .78]
     };
-    // eyes: {w, cx, cy, gap}; st: {lx, ly (-1..1), open (0..1), happy (0..1), tall (множитель), tilt}
-    function drawLuniEyes(e, st) {
-      const h0 = e.w * 3, hp = st.happy || 0;
-      // радость: глаз сжимается до ~1.1 ширины и снизу вырезается круг - получается дуга ^
-      const h = Math.max(e.w * 0.16, (h0 + (e.w * 1.15 - h0) * hp) * st.open * st.tall), r = Math.min(e.w * 0.4, h / 2);
-      const dx = st.lx * e.w * 0.55, dy = st.ly * e.w * 0.7;
-      for (let i = 0; i < 2; i++) {
-        const sgn = i ? 1 : -1;
-        const cx = e.cx + sgn * (e.gap / 2 + e.w / 2) + dx, cy = e.cy + dy + st.tilt * sgn * e.w * 0.12;
-        const x = cx - e.w / 2, y = cy - h / 2;
-        ctx.save();
-        ctx.globalAlpha = 1;
-        if (st.rot) { ctx.translate(cx, cy); ctx.rotate(st.rot); ctx.translate(-cx, -cy); }
-        const gr = ctx.createLinearGradient(0, y, 0, y + h);
-        gr.addColorStop(0, C.acc2); gr.addColorStop(1, C.acc);
-        ctx.fillStyle = gr;
-        if (hp > 0.01) {
-          const R = e.w * 0.62, ccy = y + h + R * (0.25 + (1 - hp) * 2);
-          rrect(x, y, e.w, h, r); ctx.clip();
-          ctx.shadowBlur = 0;
-          ctx.beginPath(); ctx.rect(x - 4, y - 4, e.w + 8, h + 8); ctx.moveTo(cx + R, ccy); ctx.arc(cx, ccy, R, 0, Math.PI * 2);
-          ctx.fill('evenodd');
-        } else { rrect(x, y, e.w, h, r); ctx.fill(); }
-        ctx.restore();
-        // блик
-        if (st.open > 0.5 && hp < 0.3) {
-          ctx.globalAlpha = 0.35 * st.open; ctx.fillStyle = '#fff';
-          rrect(x + e.w * 0.2, y + h * 0.1, e.w * 0.22, Math.min(h * 0.22, e.w * 0.7), e.w * 0.11);
-          ctx.fill();
-        }
-      }
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const eyesBox = () => ({ cx: W * .67, cy: H * .41, scale: Math.min(W * .32, H * 1.06, 285) / 1080 });
+    function drawBoryaEyes(box, face, lx, ly, blink, tilt = 0) {
+      ctx.save();
       ctx.globalAlpha = 1;
+      ctx.translate(box.cx, box.cy);
+      ctx.scale(box.scale, box.scale);
+      ctx.rotate(tilt);
+      const glow = ctx.createLinearGradient(0, -251.75, 0, 251.75);
+      glow.addColorStop(0, '#fff88c');
+      glow.addColorStop(1, '#ffcf37');
+      for (const side of [-1, 1]) {
+        const i = side < 0 ? 0 : 4;
+        const top = -251.75 + Math.min(100, face[i] + blink * 96) * 5.035;
+        const bottom = 251.75 - face[i+2] * 5.035;
+        ctx.save();
+        ctx.translate(side * 295.5, 0);
+        ctx.beginPath();
+        ctx.rect(-160.25, -251.75, 320.5, 503.5);
+        ctx.rect(side < 0 ? -232.25 : 160.25, -138.25, 72, 276.5);
+        ctx.clip();
+        for (const [edge, degrees, dir] of [[top, face[i+1], 1], [bottom, face[i+3], -1]]) {
+          const slope = Math.tan(degrees * Math.PI / 180);
+          ctx.beginPath();
+          ctx.moveTo(-300, edge - 300 * slope);
+          ctx.lineTo(300, edge + 300 * slope);
+          ctx.lineTo(300, 600 * dir);
+          ctx.lineTo(-300, 600 * dir);
+          ctx.clip();
+        }
+        ctx.fillStyle = glow;
+        ctx.fillRect(-233, -251.75, 466, 503.5);
+        const w = (231 - 203 * face[10]) * face[8], h = (248 + 45 * face[10]) * face[8];
+        const limit = (320.5 - w) / 2;
+        const x = clamp(clamp(lx * 45 - side * 4.7, -44.75, 44.75), -limit - (side < 0 ? 72 : 0), limit + (side > 0 ? 72 : 0));
+        const y = ly * 78 - face[9];
+        ctx.fillStyle = '#17131b';
+        ctx.fillRect(x - w/2, y - h/2, w, h);
+        ctx.fillStyle = '#29202b';
+        ctx.fillRect(x - w/2, y, w, h/2);
+        const size = Math.min(.22 * w * clamp((w - 240) / 40, 0, 1), .8 * Math.min(w,h));
+        if (size > 0) for (const d of [-1, 1]) {
+          const z = size * (d < 0 ? 1 : .45);
+          ctx.fillStyle = '#fffaf0';
+          ctx.fillRect(x + d * .225 * (w - z) - z/2, y + d * .225 * (h - z) - z/2, z, z);
+        }
+        ctx.restore();
+      }
+      ctx.restore();
     }
-    const lunieyes = () => {
-      const w = Math.max(14, Math.min(H * 0.17, W * 0.07, 50));
-      return { w, gap: w * 0.95, cx: W * 0.73, cy: H * 0.44 };
-    };
-    const Luni = {
-      every: 1000 / 60, live: true, flat: false,
+
+    const Borya = {
+      every: 1000 / 60,
       reset() {
-        this.t = 0; this.lx = this.ly = 0; this.tx = this.ty = 0; this.nextLook = 1; this.nextBlink = 2;
-        this.blinkT = -1; this.dbl = false; this.mood = 'idle'; this.moodT = 0; this.nextMood = 6;
-        this.open = 1; this.happy = 0; this.tall = 1; this.tilt = 0; this.tiltT = 0;
+        this.face = faces.idle.slice();
+        this.mood = 'idle';
+        this.t = this.until = this.lx = this.ly = this.tx = this.ty = this.blink = 0;
+        this.lastInput = performance.now();
+        this.nextBlink = rand(2, 4);
+        this.nextMood = rand(5, 9);
+        this.nextLook = 1.5;
+      },
+      react(mood, duration) {
+        this.mood = mood;
+        this.until = this.t + duration;
+        this.nextMood = this.until + rand(5, 10);
+        this.nextBlink = this.until + rand(1, 3);
+        this.blink = 0;
+      },
+      input(event) {
+        if (!this.face || !W) return;
+        this.lastInput = performance.now();
+        const wake = this.mood === 'asleep';
+        if (wake || this.mood === 'sad') this.react(wake ? 'surprised' : 'idle', .65);
+        if (!event.type.startsWith('pointer')) return;
+        const r = canvas.getBoundingClientRect(), box = eyesBox();
+        const x = event.clientX - r.left - box.cx, y = event.clientY - r.top - box.cy;
+        this.tx = clamp(x / (W * .33), -1, 1);
+        this.ty = clamp(y / (H * .75), -1, 1);
+        this.nextLook = this.t + 2;
+        if (event.type !== 'pointerdown' || event.button !== 0 || event.target.closest?.('button, .srv-pop')) return;
+        const dx = Math.abs(x) / box.scale - 295.5, dy = Math.abs(y) / box.scale;
+        if ((Math.abs(dx) <= 160.25 && dy <= 251.75) || (dx >= 160.25 && dx <= 232.25 && dy <= 138.25)) {
+          this.react('angry', 1.45);
+        }
       },
       step() {
         const dt = this.every / 1000;
         this.t += dt;
-        if ((this.nextLook -= dt) <= 0 && this.mood !== 'sleep') {
-          this.tx = rand(-1, 1); this.ty = rand(-0.8, 0.8);
-          if (Math.random() < 0.3) this.tx = this.ty = 0;
-          this.nextLook = rand(0.8, 2.8);
+        const idle = (performance.now() - this.lastInput) / 1000;
+        if (idle >= 60) this.mood = 'asleep';
+        else if (idle >= 20) this.mood = 'sad';
+        else if (this.t > this.until) {
+          this.mood = 'idle';
+          if (this.t >= this.nextMood) this.react(pick(['curious', 'cat', 'squint']), rand(.55, 1.15));
         }
-        if ((this.nextBlink -= dt) <= 0 && this.mood !== 'sleep') {
-          this.blinkT = 0; this.dbl = Math.random() < 0.25; this.nextBlink = rand(2, 5);
+        if (this.t >= this.nextLook) {
+          this.tx = rand(-.85, .85); this.ty = rand(-.33, .33);
+          this.nextLook = this.t + rand(1.4, 3.5);
         }
-        if (this.blinkT >= 0) {
-          this.blinkT += dt;
-          if (this.blinkT > 0.2) { if (this.dbl) { this.dbl = false; this.blinkT = 0; } else this.blinkT = -1; }
+        this.lx += (this.tx - this.lx) * .22;
+        this.ly += (this.ty - this.ly) * .22;
+        const sleeping = this.mood === 'asleep';
+        if (this.t >= this.nextBlink) {
+          this.blink = sleeping ? 0 : .233;
+          this.nextBlink = this.t + (Math.random() < .12 ? .36 : rand(2.5, 5.5));
         }
-        if ((this.nextMood -= dt) <= 0) {
-          this.mood = pick(['happy', 'surprise', 'sleep', 'tilt', 'dance', 'dance']); this.moodT = this.mood === 'sleep' ? rand(9, 13) : this.mood === 'dance' ? rand(7, 10) : rand(3, 4.5);
-          if (this.mood === 'surprise') { this.tx = this.ty = 0; }
-          this.nextMood = this.moodT + rand(14, 26);
-        }
-        if (this.moodT > 0 && (this.moodT -= dt) <= 0) this.mood = 'idle';
-        const m = this.mood, k = Math.min(1, dt * 9);
-        let open = 1, happy = 0, tall = 1, tilt = 0, rot = 0;
-        if (m === 'dance') rot = Math.sin(this.t * 4) * 0.24;
-        this.rot = (this.rot || 0) + (rot - (this.rot || 0)) * k;
-        if (this.blinkT >= 0) open = Math.abs(this.blinkT / 0.1 - 1) * 0.96 + 0.04;
-        if (m === 'happy') happy = 1;
-        else if (m === 'surprise') tall = 1.12;
-        else if (m === 'sleep') { open = 0.08; this.tx = this.ty = 0; tilt = 0; }
-        else if (m === 'tilt') { tilt = Math.sin(this.t * 6) * 1.2; }
-        else if (m === 'dance') {
-          // танец: наклоны и сдвиг вбок в такт, взгляд ходит из стороны в сторону (без движения вверх-вниз)
-          this.tx = Math.sin(this.t * 4) * 0.9; this.ty = -0.2; this.nextLook = 0.3;
-        }
-        this.open += (open - this.open) * (m === 'sleep' ? Math.min(1, dt * 2.5) : Math.min(1, dt * 26));
-        this.happy += (happy - this.happy) * k;
-        this.tall += (tall - this.tall) * k;
-        this.tilt += (tilt - this.tilt) * k;
-        this.lx += (this.tx - this.lx) * Math.min(1, dt * 12);
-        this.ly += (this.ty - this.ly) * Math.min(1, dt * 12);
+        this.blink = Math.max(0, this.blink - dt);
+        const target = faces[this.mood];
+        for (let i = 0; i < target.length; i++) this.face[i] += (target[i] - this.face[i]) * (sleeping ? .07 : .22);
       },
       draw() {
-        if (!this.open && this.open !== 0) this.reset();
-        const e = lunieyes();
-        const float = Math.sin(this.t * 1.6) * e.w * 0.06;
-        e.cy += float;
-        if (this.mood === 'dance') {
-          e.cy -= float;
-          e.cx += Math.sin(this.t * 4) * e.w * 0.5;
-        }
-        drawLuniEyes(e, this);
-        if (this.mood === 'dance') {
-          ctx.fillStyle = C.acc2; ctx.textAlign = 'center';
-          for (let i = 0; i < 4; i++) {
-            const p = ((this.t * 0.45 + i / 4) % 1), side = i % 2 ? 1 : -1;
-            ctx.globalAlpha = Math.sin(p * Math.PI) * 0.85;
-            ctx.font = `700 ${Math.round(e.w * (0.7 + (i % 3) * 0.15))}px sans-serif`;
-            ctx.fillText(i % 2 ? '♪' : '♫', e.cx + side * (e.gap / 2 + e.w * 1.6 + p * e.w * 1.2 + (i % 3) * e.w * 0.3) + Math.sin(p * 9 + i) * e.w * 0.25, e.cy - e.w * 0.3 - p * e.w * 2.4);
-          }
-          ctx.textAlign = 'start'; ctx.globalAlpha = 1;
-        }
-        if (this.mood === 'sleep') {
-          ctx.fillStyle = C.text; ctx.textAlign = 'center';
+        const box = eyesBox();
+        if (this.mood === 'asleep') {
+          box.cy += 3 * Math.sin(this.t * 2);
+          ctx.save();
+          ctx.fillStyle = '#ffdf59';
           for (let i = 0; i < 3; i++) {
-            const p = ((this.t * 0.5 + i / 3) % 1);
-            ctx.globalAlpha = (1 - p) * 0.6; ctx.font = `700 ${Math.round(e.w * (0.35 + i * 0.12))}px sans-serif`;
-            ctx.fillText('z', e.cx + e.gap / 2 + e.w * 1.6 + p * e.w * 0.6 - e.w * 3.4, e.cy - e.w * 0.6 - p * e.w * 1.6);
+            const p = (this.t * .45 + i / 3) % 1;
+            ctx.globalAlpha = Math.sin(p * Math.PI);
+            ctx.font = 'bold ' + Math.round(box.scale * (50 + p * 55)) + 'px monospace';
+            ctx.fillText('z', box.cx + box.scale * (375 + p * 150), box.cy - box.scale * (35 + p * 295));
           }
-          ctx.textAlign = 'start'; ctx.globalAlpha = 1;
+          ctx.restore();
         }
+        drawBoryaEyes(box, this.face, this.lx, this.ly, Math.sin(Math.PI * this.blink / .233));
       }
     };
 
-    // Пасхалка фона «Луни»: «Лови светлячков» - Луни следит за курсором, ест светлячков и пугается искр
-    const LuniGame = Object.assign({}, gameBase, {
+    // Сохраняем прежние ключи настроек и рекорда для существующих профилей.
+    const BoryaGame = Object.assign({}, gameBase, {
       cursor: 'none', best: loadNum('mgl.luniBest'),
       reset() { this.inited = W > 0; if (!this.eyes) this.newRound(); },
       start() { gameBase.start.call(this); this.newRound(); },
@@ -5506,7 +5527,7 @@
         this.px = W * 0.3; this.py = H * 0.5; this.mouse = null;
         this.score = 0; this.lives = 3; this.flies = []; this.sparks = []; this.parts = [];
         this.spawnT = 0.3; this.sparkT = 4; this.t = 0; this.over = false; this.waiting = true; this.cheat = false;
-        this.eyes = { lx: 0, ly: 0, open: 1, happy: 0, tall: 1, tilt: 0 }; this.mood = 0; this.blinkT = 2; this.hurt = 0;
+        this.eyes = { lx: 0, ly: 0, open: 1, tilt: 0 }; this.mood = 0; this.blinkT = 2; this.hurt = 0;
         this.pushScore();
       },
       pushScore() { hud([['Рекорд', this.best], ['Счёт', this.score || 0], ['Жизни', '♥'.repeat(Math.max(0, this.lives || 0)) || '-']]); },
@@ -5521,7 +5542,7 @@
         if (type === 'pointerdown') this.press();
       },
       step() {
-        const dt = this.every / 1000, E = this.eyes, e = lunieyes();
+        const dt = this.every / 1000, E = this.eyes, e = eyesBox();
         this.parts = this.parts.filter(p => (p.life -= dt) > 0);
         for (const p of this.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.94; p.vy *= 0.94; }
         let ax = 0, ay = 0;
@@ -5537,10 +5558,7 @@
         if (this.blink > 0) { this.blink -= dt; open = Math.abs(this.blink / 0.1 - 1) * 0.96 + 0.04; }
         if (this.mood > 0) this.mood -= dt;
         if (this.hurt > 0) this.hurt -= dt;
-        const happy = this.mood > 0 && this.hurt <= 0 ? 1 : 0, tall = this.hurt > 0 ? 1.15 : 1;
         E.open += (open - E.open) * Math.min(1, dt * 26);
-        E.happy += (happy - E.happy) * Math.min(1, dt * 14);
-        E.tall += (tall - E.tall) * Math.min(1, dt * 14);
         E.tilt = this.hurt > 0 ? Math.sin(this.t * 40) * 0.8 : E.tilt * 0.8;
         if (this.waiting || this.over) return;
         this.t += dt;
@@ -5587,8 +5605,8 @@
         });
       },
       draw() {
-        const e = lunieyes();
-        drawLuniEyes(e, this.eyes);
+        const face = this.hurt > 0 ? faces.startled : this.mood > 0 ? faces.happy : faces.idle;
+        drawBoryaEyes(eyesBox(), face, this.eyes.lx, this.eyes.ly, 1 - this.eyes.open, this.eyes.tilt * .12);
         for (const f of this.flies) {
           const a = Math.min(1, f.life) * (0.65 + 0.35 * Math.sin(f.ph));
           ctx.shadowColor = C.warm2; ctx.shadowBlur = 12;
@@ -5601,11 +5619,17 @@
         const blink = this.hurt > 0 && Math.floor(this.hurt * 14) % 2;
         if (!blink) { ctx.shadowColor = C.text; ctx.shadowBlur = 14; dot(this.px, this.py, 7, C.text, 1); ctx.shadowBlur = 0; }
         if (this.waiting) overlay('Лови светлячков', 'мышь / WASD - двигаться · избегай красных искр · пробел - старт');
-        else if (this.over) overlay('Луни наелась!', `Поймано ${this.score} · пробел - заново`);
+        else if (this.over) overlay('Боря наелся!', `Поймано ${this.score} · пробел - заново`);
       }
     });
 
-    const SCENES = { snake: Snakes, land: Landscape, dots: DotFont, luni: Luni, dino: Dino, pong: Pong, dodge: Dodge, paint: Paint, lunigame: LuniGame };
+    for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
+      document.addEventListener(type, event => {
+        if (scene === Borya && canvas?.isConnected) Borya.input(event);
+      }, { capture: true, passive: true });
+    }
+
+    const SCENES = { snake: Snakes, land: Landscape, dots: DotFont, luni: Borya, dino: Dino, pong: Pong, dodge: Dodge, paint: Paint, lunigame: BoryaGame };
 
     function resize() {
       const w = canvas.clientWidth, h = canvas.clientHeight;

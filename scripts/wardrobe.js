@@ -2,7 +2,7 @@
   'use strict';
   const U = window.MGL_UI;
   const { escapeHtml: esc, toast, showModal, getIpc } = U;
-  const tabs = { skin: 'Скины', cape: 'Плащи', looks: 'Образы', history: 'История', gallery: 'MineSkin' };
+  const tabs = { skin: 'Скины', cape: 'Плащи', looks: 'Образы', history: 'История' };
   const stores = { skin: SkinStore, cape: CapeStore };
   const poses = { Idle: 'Ожидание', Still: 'Стойка', Walking: 'Ходьба', Running: 'Бег', Crouch: 'Приседание', Flying: 'Полёт', Wave: 'Приветствие' };
   const sceneNames = { forest: 'Тайга', sunset: 'Закат', ice: 'Лёд', solid: 'Цвет', clear: 'Без фона' };
@@ -10,6 +10,7 @@
   const select = (id, title, obj) => `<label>${title}<select id="wd-${id}">${options(obj)}</select></label>`;
   const slider = (id, label, min, max, value) => `<label>${label}<input type="range" min="${min}" max="${max}" value="${value}" id="wd-${id}"></label>`;
   const icon = path => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+  const external = icon('M7 17 17 7M7 7h10v10');
   const camera = icon('M3 6h5l2-3h4l2 3h5v14H3z M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0');
   const heart = icon('M12 21 3 12C-2 5 7 0 12 6 17 0 26 5 21 12Z');
   const turn = icon('M4 11a8 8 0 1 1 1 6M4 4v7h7');
@@ -27,7 +28,6 @@
           </div>
           <div class="wd-choice">
             <div class="wd-row"><b id="wd-name" translate="no"></b><small id="wd-used"></small></div>
-            <button id="wd-keep" class="btn primary" hidden>В коллекцию</button>
             <div id="wd-model" class="wd-tabs"><button data-model="auto">Авто</button><button data-model="classic">Classic</button><button data-model="slim">Slim</button></div>
             <div class="wd-row"><button class="btn-secondary" id="wd-save">Сохранить образ</button>
               <button class="btn primary" id="wd-apply">Применить</button></div>
@@ -40,6 +40,13 @@
             <button id="wd-add" class="btn primary">+ Добавить</button></div>
           <div class="wd-row" id="wd-groups"><select id="wd-group" aria-label="Коллекция"></select>
             <button class="btn-secondary" id="wd-edit">Коллекции</button></div>
+          <div id="wd-catalogs">
+            <div class="wd-row">
+              <button data-catalog="https://ru.namemc.com/minecraft-skins">NameMC ${external}</button>
+              <button data-catalog="https://www.planetminecraft.com/skins/">Planet Minecraft ${external}</button>
+            </div>
+            <div>Скачайте скин на сайте и перетащите PNG сюда</div>
+          </div>
           <div id="wd-grid"></div>
         </div>
         <div class="wd-studio">
@@ -143,76 +150,21 @@
       if (studio && !skin) { studio.serial++; studio.viewer.resetSkin(); studio.viewer.resetCape(); studio.ready = false; }
       render();
     }
-    const gallery = { rows: [], after: '', busy: false, error: '' };
-    let trying = null;
-    async function more() {
-      if (gallery.busy || gallery.after === null) return;
-      if (!ipc) { gallery.error = 'Доступно в приложении'; gallery.after = null; render(); return; }
-      gallery.busy = true; gallery.error = ''; render();
-      try {
-        const page = await ipc.invoke('mineskin:page', gallery.after);
-        if (page.error) throw new Error(page.error);
-        gallery.after = page.after;
-        const queue = page.skins.filter(x => !gallery.rows.some(row => row.uuid === x.uuid));
-        const count = gallery.rows.length;
-        gallery.rows.push(...queue);
-        while (queue.length && root.isConnected) {
-          await Promise.all(queue.splice(0,4).map(async item => {
-            const result = await ipc.invoke('mineskin:texture', item);
-            if (result.url) item.url = result.url;
-            else item.failed = true;
-            const card = $('grid').querySelector('[data-uuid="' + item.uuid + '"]');
-            if (card && item.url) { thumbnail(card.querySelector('canvas'),item.url,'skin',item.variant === 'slim'); card.disabled = false; }
-          }));
-        }
-        gallery.rows = gallery.rows.filter(x => !x.failed);
-        if (gallery.rows.length === count && page.skins.length) gallery.error = 'Не удалось загрузить текстуры';
-      } catch (e) { gallery.error = e.message; }
-      finally { gallery.busy = false; if (root.isConnected && tab === 'gallery') render(); }
+    for (const link of all('[data-catalog]')) {
+      link.onclick = () => {
+        const url = link.dataset.catalog;
+        if (ipc) ipc.send('open-url', url);
+        else window.open(url, '_blank', 'noopener,noreferrer');
+      };
     }
-    function galleryGrid() {
-      const grid = $('grid'), query = $('query').value.trim().toLowerCase();
-      const rows = gallery.rows.filter(x => x.name.toLowerCase().includes(query));
-      grid.innerHTML = rows.map(x => `<button class="wd-item wd-pick ${x === trying ? 'chosen' : ''}" data-uuid="${x.uuid}" ${x.url ? '' : 'disabled'}>
-        <canvas width="16" height="32"></canvas><span translate="no">${esc(x.name)}</span></button>`).join('') +
-        (gallery.error || !rows.length ? `<div class="wd-empty">${esc(gallery.error || (gallery.busy ? 'Загрузка…' : 'Ничего не найдено'))}</div>` : '') +
-        (gallery.after !== null ? `<button class="btn-secondary wd-next" ${gallery.busy ? 'disabled' : ''}>${gallery.busy ? 'Загрузка…' : 'Показать ещё'}</button>` : '');
-      grid.querySelector('.wd-next')?.addEventListener('click', more);
-      grid.querySelectorAll('[data-uuid]').forEach((b,i) => {
-        const item = rows[i];
-        if (item.url) thumbnail(b.querySelector('canvas'),item.url,'skin',item.variant === 'slim');
-        b.onclick = () => {
-          trying = item;
-          $('name').textContent = item.name;
-          $('used').textContent = 'Примерка';
-          studio?.load(item,null,item.variant).catch(() => toast('Ошибка PNG'));
-          render();
-        };
-      });
-    }
-    $('keep').onclick = async () => {
-      if (!trying) return;
-      const item = trying;
-      $('keep').disabled = true;
-      try {
-        const { entry } = await SkinStore.addFromBase64(item.url.split(',')[1],item.name);
-        if (item.variant === 'slim') SkinStore.setModel(entry.file,'slim');
-        trying = null; group = ''; imported([entry],'skin');
-        toast('Скин добавлен');
-      } catch (e) { toast(e.message); }
-      finally { $('keep').disabled = false; }
-    };
     function render() {
       const raw = !!stores[tab], collection = selected();
       all('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
       $('favorites').classList.toggle('on', favorites);
-      $('favorites').hidden = tab === 'history' || tab === 'gallery';
-      $('query').placeholder = tab === 'gallery' ? 'Поиск по загруженным скинам' : 'Поиск по названию';
-      $('keep').hidden = !trying;
-      $('model').hidden = $('apply').parentElement.hidden = !!trying;
+      $('favorites').hidden = tab === 'history';
+      $('catalogs').hidden = tab !== 'skin';
       $('groups').hidden = !raw;
       $('add').hidden = !raw;
-      if (tab === 'gallery') return galleryGrid();
       $('group').innerHTML = '<option value="">Все коллекции</option>' + data.collections.map(c =>
         `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
       $('group').value = group;
@@ -349,7 +301,7 @@
       if (!entries.length || !root.isConnected) return;
       const c = selected();
       if (c) { c[kind].push(...entries.map(x => x.file)); persist(); }
-      trying = null; tab = kind; favorites = false; $('query').value = '';
+      tab = kind; favorites = false; $('query').value = '';
       draft[kind] = entries[0].file;
       if (kind === 'skin') draft.model = SkinStore.getModel(draft.skin);
       if (studio) studio.viewer.playerWrapper.rotation.y = kind === 'cape' ? Math.PI : 0;
@@ -422,8 +374,7 @@
     function showTab(next) {
       tab = next; favorites = false; $('query').value = '';
       if (studio) studio.viewer.playerWrapper.rotation.y = tab === 'cape' ? Math.PI : 0;
-      if (trying) { trying = null; preview(); } else render();
-      if (tab === 'gallery' && !gallery.rows.length) more();
+      render();
     }
     for (const b of all('[data-tab]')) b.onclick = () => showTab(b.dataset.tab);
     for (const b of all('[data-model]')) b.onclick = () => { draft.model = b.dataset.model; preview(); };

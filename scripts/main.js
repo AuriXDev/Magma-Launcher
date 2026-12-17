@@ -1143,15 +1143,6 @@ ipcMain.handle('fetch-json', async (e, url) => {
 });
 
 const isPng = (b) => b && b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47;
-const mineSkin = require('./mineskin');
-ipcMain.handle('mineskin:page', async (_, after) => {
-  try { return await mineSkin.page(after); }
-  catch (err) { return { error: err.message }; }
-});
-ipcMain.handle('mineskin:texture', async (_, item) => {
-  try { return { url: await mineSkin.texture(item) }; }
-  catch (err) { return { error: err.message }; }
-});
 ipcMain.handle('wardrobe:save', async (event, { name, data }) => {
   if (event.sender !== mainWindow?.webContents || !Buffer.isBuffer(data) && !(data instanceof Uint8Array)) return { error: 'Ошибка PNG' };
   const bytes = Buffer.from(data);

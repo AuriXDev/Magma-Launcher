@@ -91,7 +91,9 @@
 }
 
 .wardrobe:not(.wd-full) .wd-floating { left:auto; right:10px; transform:none; flex-direction:column; }
-.wd-next { grid-column:1/-1; justify-content:center; }
-#wd-keep { width:100%; }
+#wd-catalogs { display:grid; gap:8px; font-size:11px; color:var(--text-dim); }
+#wd-catalogs button { display:flex; align-items:center; justify-content:space-between; flex:1; gap:5px; color:var(--text); font-size:12px; border:var(--line); border-radius:9px; background:var(--panel); padding:10px 12px; }
+#wd-catalogs svg { color:var(--accent); }
+#wd-catalogs button:hover { background:var(--panel-raised); border-color:var(--accent-dim); }
 #wd-tabs { overflow-x:auto; }
 #wd-query { background:var(--panel); border:var(--line); color:var(--text); border-radius:9px; font-family:var(--font-ui); }
